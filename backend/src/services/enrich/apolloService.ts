@@ -15,6 +15,7 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { ownerScope } from "../../database/ownerScope.js";
 import { Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
+import { normalizeLinkedInProfileUrl } from "@platform/shared";
 import { ApolloError, type ApolloClient, type ApolloCredits, type ApolloFilters, type RevealedPerson } from "./apollo.js";
 import { CACHE_DAYS, SAFETY_MARGIN } from "./enrichmentService.js";
 
@@ -27,6 +28,16 @@ const KIND = "apollo_reveal";
 
 const ownerKey = () => ownerScope.getStore()?.userId ?? "default";
 const queryKey = (id: string) => `apollo:${id}`;
+
+/** One paid question: what it is called in the ledger and how to ask it. */
+interface Question {
+  id: string;
+  queryKey: string;
+  kind: string;
+  ask: (key: string) => Promise<RevealedPerson | null>;
+  /** An answer already paid for under another question */
+  known?: () => Promise<RevealedPerson | null>;
+}
 
 export interface RevealOutcome {
   id: string;
@@ -197,15 +208,50 @@ export class ApolloService {
   reveal(idsInput: string[]) {
     const ids = [...new Set(idsInput.map((s) => s.trim()).filter((s) => /^[A-Za-z0-9]{6,40}$/.test(s)))].slice(0, MAX_REVEAL);
     if (!ids.length) throw Errors.badRequest("Choose the people to get emails for");
+    return this.askAll(ids.map((id) => ({ id, queryKey: queryKey(id), kind: KIND, ask: (key) => this.apollo.reveal(key, id) })));
+  }
+
+  /**
+   * The people behind LinkedIn profile links (canonical ones), 1 credit each, with the same rules
+   * as reveal(). `deliver` gets each person right away; when it returns a reason, nothing more is
+   * asked (e.g. the platform balance is used up, so paying Apollo for more makes no sense).
+   */
+  lookUpProfiles(urls: string[], deliver?: (url: string, person: RevealedPerson) => Promise<string | null>) {
+    const list = [...new Set(urls)].slice(0, MAX_REVEAL);
+    const since = new Date(this.now().getTime() - CACHE_DAYS * DAY);
+    return this.askAll(
+      list.map((url) => ({
+        id: url,
+        queryKey: `apollo:li:${url.slice(url.lastIndexOf("/") + 1)}`,
+        kind: "apollo_profile",
+        ask: (key) => this.apollo.byLinkedIn(key, url),
+        // Already paid for in Apollo people search?
+        known: async () => {
+          const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, kind: KIND, status: "done", createdAt: { gte: since }, result: { contains: `${url.slice(url.lastIndexOf("/in/"))}"` } }, take: 5 });
+          return rows.map((r) => JSON.parse(r.result!) as RevealedPerson).find((x) => normalizeLinkedInProfileUrl(x.linkedinUrl) === url) ?? null;
+        },
+      })),
+      deliver,
+    );
+  }
+
+  private askAll(questions: Question[], deliver?: (id: string, person: RevealedPerson) => Promise<string | null>) {
     return this.serial(async () => {
       const out: RevealOutcome[] = [];
+      let stop: string | null = null;
       const since = new Date(this.now().getTime() - CACHE_DAYS * DAY);
-      const cached = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, queryKey: { in: ids.map(queryKey) }, status: { in: ["done", "not_found"] }, createdAt: { gte: since } } });
-      const todo: string[] = [];
-      for (const id of ids) {
-        const c = cached.find((r) => r.queryKey === queryKey(id));
-        if (c) out.push({ id, status: "cached", person: c.result ? (JSON.parse(c.result) as RevealedPerson) : null });
-        else todo.push(id);
+      const cached = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, queryKey: { in: questions.map((q) => q.queryKey) }, status: { in: ["done", "not_found"] }, createdAt: { gte: since } }, orderBy: { createdAt: "desc" } });
+      const todo: Question[] = [];
+      for (const q of questions) {
+        const c = cached.find((r) => r.queryKey === q.queryKey);
+        const known = c ? null : ((await q.known?.()) ?? null);
+        if (!c && !known) {
+          todo.push(q);
+          continue;
+        }
+        const person = known ?? (c?.result ? (JSON.parse(c.result) as RevealedPerson) : null);
+        out.push({ id: q.id, status: "cached", person });
+        if (person && deliver) stop = (await deliver(q.id, person)) ?? stop;
       }
       if (!todo.length) return { items: out, creditsLeft: null as number | null };
 
@@ -215,8 +261,8 @@ export class ApolloService {
       const margin = Math.ceil(credits.limit * SAFETY_MARGIN);
       let free = credits.left - (await this.heldUnits()) - margin;
       let used = 0;
-      let stop: string | null = null;
-      for (const id of todo) {
+      for (const q of todo) {
+        const id = q.id;
         if (stop) {
           out.push({ id, status: "failed", person: null, error: stop });
           continue;
@@ -225,15 +271,17 @@ export class ApolloService {
           out.push({ id, status: "blocked", person: null, error: `Not enough Apollo credits (${credits.left - used} left, ${margin} kept as a safety margin)` });
           continue;
         }
-        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: KIND, queryKey: queryKey(id), reservedUnits: 1, status: "reserved" } });
+        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: q.kind, queryKey: q.queryKey, reservedUnits: 1, status: "reserved" } });
         free -= 1;
+        let answered: RevealedPerson | null = null;
         try {
-          const person = await this.apollo.reveal(key, id);
+          const person = await q.ask(key);
           const cost = person ? 1 : 0;
           used += cost;
           free += 1 - cost;
           await this.db.enrichLookup.update({ where: { id: row.id }, data: { status: person ? "done" : "not_found", usedUnits: cost, result: person ? JSON.stringify(person) : null, settledAt: this.now() } });
           out.push({ id, status: person ? "found" : "not_found", person });
+          answered = person;
         } catch (err) {
           const unknown = err instanceof ApolloError && (err.status === 0 || err.status >= 500);
           const message = err instanceof Error ? err.message.slice(0, 300) : String(err);
@@ -249,9 +297,10 @@ export class ApolloService {
           // A bad key, missing permission or rate limit stops the rest of the batch.
           if (err instanceof ApolloError && [401, 403, 429].includes(err.status)) stop = msg;
         }
+        if (answered && deliver) stop = (await deliver(id, answered)) ?? stop;
       }
       await this.db.apolloAccount.update({ where: { id: acc.id }, data: { creditsUsed: credits.used + used } });
-      const order = new Map(ids.map((id, i) => [id, i]));
+      const order = new Map(questions.map((q, i) => [q.id, i]));
       out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       return { items: out, creditsLeft: Math.max(0, credits.left - used) };
     });

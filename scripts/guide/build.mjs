@@ -336,6 +336,16 @@ function seedApollo(ownerId) {
   db.close();
 }
 
+/** What the guide shows for LinkedIn Leads → Get by profile link (made-up people). */
+const PROFILE_DEMO = {
+  creditsLeft: 61,
+  items: [
+    { input: "https://www.linkedin.com/in/ravi-kumar-demo", profileUrl: "https://www.linkedin.com/in/ravi-kumar-demo", status: "new", cached: false, leadId: "d1", person: { name: "Ravi Kumar", title: "Purchase Head", company: "Nimbus Retail", email: "ravi@nimbusretail.example.in", emailStatus: "verified", linkedinUrl: null } },
+    { input: "https://www.linkedin.com/in/neha-ops-demo", profileUrl: "https://www.linkedin.com/in/neha-ops-demo", status: "updated", cached: false, leadId: "d2", person: { name: "Neha Singh", title: "Operations Head", company: "City Care Hospital", email: null, emailStatus: "unavailable", linkedinUrl: null } },
+    { input: "https://www.linkedin.com/in/unknown-demo", profileUrl: "https://www.linkedin.com/in/unknown-demo", status: "not_found", cached: false, leadId: null, person: null },
+  ],
+};
+
 /** What the guide shows for an Apollo search (made-up people). */
 const APOLLO_DEMO = {
   total: 1842,
@@ -418,9 +428,18 @@ async function shoot(page) {
   await page.setRequestInterception(true);
   const apolloDemo = (req) => {
     if (req.url().endsWith("/api/enrich/apollo/search")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(APOLLO_DEMO) });
+    else if (req.url().endsWith("/api/linkedin/profile-lookup")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(PROFILE_DEMO) });
     else req.continue();
   };
   page.on("request", apolloDemo);
+  await shot("35-linkedin-profile-link", "/admin/linkedin", async () => {
+    await clickText("Get by profile link");
+    await pause(800);
+    await page.type("textarea", PROFILE_DEMO.items.map((i) => i.input).join("\n"));
+    await clickText("Get details of 3");
+    await pause(1000);
+    await page.evaluate(() => document.querySelector("textarea")?.closest(".card")?.scrollIntoView({ block: "start" }));
+  });
   await shot("31-apollo-search", "/admin/email-finder?tab=apollo", async () => {
     await page.type('input[placeholder="HR Manager, Purchase Manager"]', "HR Manager");
     await page.type('input[placeholder="Noida, India; Gurugram, India"]', "Noida, India");

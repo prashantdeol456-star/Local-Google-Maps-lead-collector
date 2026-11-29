@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LINKEDIN_SORT_FIELDS, type LinkedInLeadFilters } from "../../database/repositories/index.js";
 import type { LinkedInService } from "../../services/linkedin/linkedinService.js";
+import { MAX_LINKS, type ProfileLookupService } from "../../services/linkedin/profileLookup.js";
 import { formatWallClock } from "../../utils/time.js";
 import { day, dayRange } from "../leadFilters.js";
 import { IdParams, optionalText, Pagination, parse, toSkipTake } from "../validation.js";
@@ -62,7 +63,7 @@ const Filters = z.object({
   q: optionalText(200),
   company: optionalText(300),
   tag: optionalText(100),
-  source: z.enum(["extension", "csv", "admin"]).optional(),
+  source: z.enum(["extension", "csv", "admin", "apollo"]).optional(),
   hasEmail: bool,
   hasPhone: bool,
   hasWebsite: bool,
@@ -77,6 +78,7 @@ const ListQuery = Pagination.extend(Filters.shape);
 const CheckBody = z.object({ profileUrls: z.array(z.string().max(2000)).max(500) });
 
 const MAX_CSV_BYTES = 10 * 1024 * 1024;
+const MAX_SHEET_BASE64 = Math.ceil((5 * 1024 * 1024 * 4) / 3); // 5 MB sheet
 const ImportBody = z.object({ csv: z.string().min(1).max(MAX_CSV_BYTES), tag: z.string().trim().max(100).nullish() });
 
 function filtersOf(q: z.infer<typeof Filters>, timeZone: string): LinkedInLeadFilters {
@@ -94,8 +96,8 @@ function filtersOf(q: z.infer<typeof Filters>, timeZone: string): LinkedInLeadFi
   };
 }
 
-export async function linkedinRoutes(app: FastifyInstance, opts: { linkedin: LinkedInService; timeZone: string }) {
-  const { linkedin } = opts;
+export async function linkedinRoutes(app: FastifyInstance, opts: { linkedin: LinkedInService; profiles: ProfileLookupService; timeZone: string }) {
+  const { linkedin, profiles } = opts;
 
   // LinkedIn Helper extension: save the profile the user has open (create or merge).
   app.post("/api/linkedin/leads", async (request, reply) => {
@@ -109,6 +111,16 @@ export async function linkedinRoutes(app: FastifyInstance, opts: { linkedin: Lin
   app.post("/api/linkedin/import", { bodyLimit: MAX_CSV_BYTES + 64 * 1024 }, async (request) => {
     const body = parse(ImportBody, request.body);
     return linkedin.importCsv(body.csv, body.tag ?? null);
+  });
+
+  // "Get by profile link": people behind LinkedIn links, from Apollo (1 Apollo credit each).
+  app.post("/api/linkedin/profile-lookup", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request) => {
+    const b = parse(z.object({ links: z.array(z.string().trim().max(2000)).min(1).max(MAX_LINKS), tag: z.string().trim().max(100).nullish() }), request.body);
+    return profiles.lookUp(b.links, b.tag || null);
+  });
+  app.post("/api/linkedin/profile-links", { bodyLimit: MAX_SHEET_BASE64 + 64 * 1024 }, async (request) => {
+    const b = parse(z.object({ fileName: z.string().trim().min(1).max(255), data: z.string().min(1).max(MAX_SHEET_BASE64) }), request.body);
+    return profiles.linksInSheet(b.fileName, Buffer.from(b.data, "base64"));
   });
 
   app.get("/api/linkedin/leads", async (request) => {

@@ -24,7 +24,7 @@ const CUSTOMER_ROUTES = new RegExp(
       "leads/:id/(preferences|communications|email-opt-out|email-opt-in|do-not-contact|whatsapp-opt-in)",
       "jobs(/.*)?",
       "export/(csv|xlsx)",
-      "linkedin/(leads|leads/check|leads/:id|facets|import|export\\.csv)",
+      "linkedin/(profile-lookup|profile-links|leads|leads/check|leads/:id|facets|import|export\\.csv)",
       "extensions(/.*)?",
       // Justdial leads (Maps Data Collector in Justdial mode)
       "justdial/(leads|facets|export\\.csv|jobs/:id/auto-campaign)",

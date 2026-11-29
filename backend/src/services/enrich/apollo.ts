@@ -5,6 +5,8 @@
 //                      last names hidden ("Ve***a"); 100 per page, up to 500 pages.
 //   People Enrichment  POST /api/v1/people/match?id=…        1 credit when a person/email is
 //                      returned (work email only; personal emails and phones are never asked for).
+//                      ?linkedin_url=… instead of id: the person behind a LinkedIn profile link
+//                      (from Apollo's own database; LinkedIn itself is never opened).
 //   Credit usage       POST /api/v1/usage_stats/credit_usage_stats  0 credits; lead_credit pays
 //                      for email reveals.
 // Apollo API keys are limited to the endpoints ticked when the key is made: these three are needed.
@@ -62,9 +64,32 @@ export interface RevealedPerson {
   linkedinUrl: string | null;
   city: string | null;
   country: string | null;
+  /** Only in answers since 2026-11-29 (older saved answers do not have them) */
+  headline?: string | null;
+  state?: string | null;
+  experience?: { title: string; company: string | null; dates: string | null }[];
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+/** "2021-04-01", null, current → "Apr 2021 – Present" */
+function datesOf(start: unknown, end: unknown, current: unknown): string | null {
+  const month = (v: unknown) => {
+    const m = /^(\d{4})-(\d{2})/.exec(str(v) ?? "");
+    return m ? `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m[2]) - 1] ?? ""} ${m[1]}`.trim() : null;
+  };
+  const from = month(start);
+  const to = current === true ? "Present" : month(end);
+  return from && to ? `${from} – ${to}` : (from ?? to);
+}
+
+function experienceOf(v: unknown): NonNullable<RevealedPerson["experience"]> {
+  if (!Array.isArray(v)) return [];
+  return (v as Record<string, unknown>[])
+    .map((e) => ({ title: str(e?.title) ?? "", company: str(e?.organization_name), dates: datesOf(e?.start_date, e?.end_date, e?.current) }))
+    .filter((e) => e.title)
+    .slice(0, 15);
+}
+
 const domainOf = (o: Record<string, unknown> | undefined) => str(o?.primary_domain) ?? (str(o?.website_url)?.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, "") || null);
 
 export class ApolloClient {
@@ -131,9 +156,18 @@ export class ApolloClient {
   }
 
   /** One person's full name and work email (1 credit when Apollo returns them). */
-  async reveal(key: string, id: string): Promise<RevealedPerson | null> {
+  reveal(key: string, id: string): Promise<RevealedPerson | null> {
+    return this.match(key, "id", id);
+  }
+
+  /** The person behind a LinkedIn profile link (1 credit when Apollo returns them). */
+  byLinkedIn(key: string, profileUrl: string): Promise<RevealedPerson | null> {
+    return this.match(key, "linkedin_url", profileUrl);
+  }
+
+  private async match(key: string, by: "id" | "linkedin_url", value: string): Promise<RevealedPerson | null> {
     const body = await this.post<{ person?: Record<string, unknown> | null }>(key, "people/match", [
-      ["id", id],
+      [by, value],
       ["reveal_personal_emails", "false"],
       ["reveal_phone_number", "false"],
     ]);
@@ -141,9 +175,11 @@ export class ApolloClient {
     if (!p || p.match_confidence === "none") return null;
     const org = p.organization as Record<string, unknown> | undefined;
     const email = str(p.email)?.toLowerCase() ?? null;
+    const name = str(p.name) ?? [str(p.first_name), str(p.last_name)].filter(Boolean).join(" ");
+    if (!name) return null;
     return {
-      id,
-      name: str(p.name) ?? [str(p.first_name), str(p.last_name)].filter(Boolean).join(" "),
+      id: str(p.id) ?? value,
+      name,
       title: str(p.title),
       company: str(org?.name),
       domain: domainOf(org),
@@ -152,6 +188,9 @@ export class ApolloClient {
       linkedinUrl: str(p.linkedin_url),
       city: str(p.city),
       country: str(p.country),
+      headline: str(p.headline),
+      state: str(p.state),
+      experience: experienceOf(p.employment_history),
     };
   }
 }

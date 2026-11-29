@@ -221,6 +221,23 @@ export const GUIDE: GuideSection[] = [
     notes: ["Keep a human pace (the helper shows a daily limit); LinkedIn may restrict accounts that open too many profiles."],
   },
   {
+    id: "linkedin-profile-link",
+    title: "LinkedIn: details by profile link",
+    audience: "all",
+    image: img("35-linkedin-profile-link", "LinkedIn Leads → Get by profile link: names, jobs and work emails for pasted profile links"),
+    intro:
+      "Turns LinkedIn profile links into leads: name, job title, company, location, past jobs and work email. The details come from Apollo.io's database with your own Apollo key (see “Apollo people search”); LinkedIn itself is not opened, so your LinkedIn account is not used.",
+    steps: [
+      "Save your Apollo key once on Email finder → Apollo people search.",
+      "LinkedIn Leads → “Get by profile link”: paste the links (linkedin.com/in/…, one per line), or choose an Excel / CSV sheet that contains them (up to 500 at a time). Add a tag if you like.",
+      "For profiles you already have: tick them in the list and press “Get details from Apollo…”.",
+      "Press “Get details of N”. Each profile costs at most 1 Apollo credit, and nothing when Apollo does not have it. Your credits are read first and 10 % are kept back; a profile asked in the last 30 days is answered again for free.",
+      "Found people are saved to LinkedIn Leads (a new lead uses your lead credit as usual). Profiles you already have keep what you read on LinkedIn; only empty fields are filled. If Apollo answers with a different profile, it is shown but not saved.",
+      "Filter Source = “Apollo (profile link)” to see the ones added this way, and Export CSV to take them out.",
+    ],
+    notes: ["Apollo does not have every profile, and a job can be out of date. Emails Apollo has not verified are marked; check them before a big campaign. Personal emails and mobile numbers are never asked for."],
+  },
+  {
     id: "contact-finder",
     title: "Contact Finder: emails and phones on any website or LinkedIn profile",
     audience: "all",
@@ -583,6 +600,7 @@ export const GUIDE: GuideSection[] = [
         ["All messages phase 3: one contact across apps, labels and notes on every chat", "Done", "—"],
         ["B2B phase 1: Marketplace leads (IndiaMART, TradeIndia and other portals' enquiry APIs)", "Removed", "Taken out on the owner's request (29 Nov 2026); its database tables were kept."],
         ["B2B phase 2: Apollo people search (title, company, city) with work emails within the credits", "Done", "Each customer adds a free Apollo API key (work-email account) on Email finder → Apollo people search."],
+        ["LinkedIn: details by profile link (Apollo), from pasted links, a sheet or selected LinkedIn Leads", "Done", "Uses each customer's own Apollo key."],
         ["B2B phase 3: Snov.io as the second email finder when Hunter cannot answer", "Done", "Each customer adds Snov.io API credentials (free plans must ask Snov for API access)."],
         ["Grotal collection (Maps extension v0.4.0, Grotal Leads page)", "Done", "Customers re-download the Maps extension."],
         ["Sulekha collection (Maps extension v0.5.0, Sulekha Leads page)", "Done", "Customers re-download the Maps extension. Sulekha's terms forbid commercial crawling: built at the owner's request after being told."],

@@ -1,0 +1,221 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { ErrorBox, Spinner } from "../components/ui";
+import { api } from "../lib/api";
+import { formatNumber, safeHref } from "../lib/format";
+import { Link } from "../lib/router";
+
+// LinkedIn Leads → "Get by profile link": paste LinkedIn profile links (or a sheet with them) and get
+// name, job title, company and work email from Apollo.io with your own key. LinkedIn is not opened.
+
+interface Outcome {
+  input: string;
+  profileUrl: string | null;
+  status: "new" | "updated" | "not_found" | "mismatch" | "not_saved" | "blocked" | "invalid" | "failed";
+  cached: boolean;
+  leadId: string | null;
+  person: { name: string; title: string | null; company: string | null; email: string | null; emailStatus: string | null; linkedinUrl: string | null } | null;
+  error?: string;
+}
+interface ApolloStatus {
+  configured: boolean;
+  status: "ok" | "disabled" | null;
+  statusReason: string | null;
+  credits: { limit: number; left: number; held: number } | null;
+}
+
+const BATCH = 25;
+const MAX_LINKS = 500;
+const LABEL: Record<Outcome["status"], string> = {
+  new: "Saved",
+  updated: "Updated",
+  not_found: "Apollo does not have this profile",
+  mismatch: "Different profile: not saved",
+  not_saved: "Found, but not saved",
+  blocked: "Not enough Apollo credits",
+  invalid: "Not a profile link",
+  failed: "Failed",
+};
+
+const linksOf = (text: string) => [
+  ...new Set(
+    text
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ),
+];
+
+function toBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject(new Error("Cannot read the file"));
+    r.readAsDataURL(file);
+  });
+}
+
+export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: string[]; onDone: () => void }) {
+  const client = useQueryClient();
+  const [text, setText] = useState(initialLinks.join("\n"));
+  const [tag, setTag] = useState("");
+  const [items, setItems] = useState<Outcome[]>([]);
+  const [asked, setAsked] = useState(0);
+  const status = useQuery({ queryKey: ["apollo"], queryFn: () => api<ApolloStatus>("/enrich/apollo/status") });
+  const links = linksOf(text);
+
+  const sheet = useMutation({
+    mutationFn: async (file: File) => {
+      if (file.size > 5 * 1024 * 1024) throw new Error("The file is larger than 5 MB");
+      return api<{ links: string[]; total: number }>("/linkedin/profile-links", { method: "POST", body: { fileName: file.name, data: await toBase64(file) } });
+    },
+    onSuccess: (r) => setText((t) => [...new Set([...linksOf(t), ...r.links])].join("\n")),
+  });
+  const run = useMutation({
+    mutationFn: async (all: string[]) => {
+      setItems([]);
+      setAsked(all.length);
+      let done: Outcome[] = [];
+      for (let i = 0; i < all.length; i += BATCH) {
+        const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + BATCH), tag: tag.trim() || null } });
+        done = [...done, ...r.items];
+        setItems(done);
+        // Credits or the key stopped the batch: the rest would fail the same way.
+        if (r.items.some((x) => x.status === "blocked" || x.status === "failed")) break;
+      }
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ["linkedin"] });
+      void client.invalidateQueries({ queryKey: ["apollo"] });
+    },
+  });
+
+  const s = status.data;
+  const ready = !!s?.configured && s.status !== "disabled";
+  const count = (st: Outcome["status"]) => items.filter((i) => i.status === st).length;
+  return (
+    <div className="card mb-6 space-y-4 p-5">
+      <div>
+        <h2 className="font-medium">Get details by LinkedIn profile link</h2>
+        <p className="text-sm text-slate-500">
+          Name, job title, company, location and work email come from Apollo.io&apos;s database with your own Apollo key: at most 1 Apollo credit per profile, nothing when Apollo does not have it. LinkedIn is not opened.
+          Profiles you already have keep what you read on LinkedIn; only empty fields are filled.
+        </p>
+      </div>
+      {status.isPending && <Spinner />}
+      {status.error && <ErrorBox error={status.error} />}
+      {s && !ready && (
+        <p className="text-sm text-amber-700 dark:text-amber-300">
+          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : "Add your Apollo API key first: "}
+          <Link className="text-brand-600 underline" to="/email-finder?tab=apollo">
+            Email finder → Apollo people search
+          </Link>
+        </p>
+      )}
+      {ready && (
+        <>
+          {s.credits && (
+            <p className="text-sm">
+              Apollo credits left: <strong>{formatNumber(s.credits.left)}</strong> of {formatNumber(s.credits.limit)} (10 % is kept back)
+            </p>
+          )}
+          <label className="block space-y-1">
+            <span className="label">LinkedIn profile links (one per line)</span>
+            <textarea className="input" rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="https://www.linkedin.com/in/ravi-kumar" />
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="label">Or a sheet with the links (Excel / CSV)</span>
+              <input
+                className="input"
+                type="file"
+                accept=".csv,.xlsx"
+                disabled={sheet.isPending}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) sheet.mutate(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="label">Tag (optional)</span>
+              <input className="input" maxLength={100} value={tag} onChange={(e) => setTag(e.target.value)} placeholder="e.g. Purchase heads Noida" />
+            </label>
+          </div>
+          {sheet.error && <ErrorBox error={sheet.error} />}
+          {sheet.data && sheet.data.total > sheet.data.links.length && <p className="text-sm text-amber-700">Only the first {sheet.data.links.length} of {sheet.data.total} links were taken.</p>}
+          {links.length > MAX_LINKS && <p className="text-sm text-amber-700">At most {MAX_LINKS} links at a time.</p>}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {ready && (
+          <button className="btn btn-primary" disabled={run.isPending || links.length === 0 || links.length > MAX_LINKS} onClick={() => run.mutate(links)}>
+            {run.isPending ? `Getting details… ${items.length} of ${asked}` : `Get details of ${links.length} (up to ${links.length} Apollo credits)`}
+          </button>
+        )}
+        <button type="button" className="btn" onClick={onDone}>
+          Close
+        </button>
+      </div>
+      {run.error && <ErrorBox error={run.error} />}
+      {items.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm" role="status">
+            {count("new")} new, {count("updated")} updated, {count("not_found")} not with Apollo, {items.filter((i) => i.person?.email && i.leadId).length} with email.
+            {!run.isPending && asked > items.length && ` ${asked - items.length} links were not asked.`}
+          </p>
+          <div className="max-h-96 overflow-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="py-2 pr-4">Profile</th>
+                  <th className="py-2 pr-4">Job</th>
+                  <th className="py-2 pr-4">Email</th>
+                  <th className="py-2">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {items.map((i) => (
+                  <tr key={i.input} className="align-top">
+                    <td className="py-2 pr-4">
+                      {i.leadId ? (
+                        <Link className="font-medium hover:text-brand-600" to={`/linkedin/${i.leadId}`}>
+                          {i.person?.name}
+                        </Link>
+                      ) : (
+                        (i.person?.name ?? "—")
+                      )}
+                      <span className="block break-all text-xs text-slate-500">
+                        {i.profileUrl ? (
+                          <a href={safeHref(i.profileUrl) ?? undefined} target="_blank" rel="noreferrer">
+                            {i.profileUrl.replace("https://www.", "")}
+                          </a>
+                        ) : (
+                          i.input
+                        )}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-4">
+                      {i.person?.title ?? "—"}
+                      {i.person?.company && <span className="block text-xs text-slate-500">{i.person.company}</span>}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {i.person?.email ?? "—"}
+                      {i.person?.email && i.person.emailStatus && <span className="block text-xs text-slate-500">{i.person.emailStatus}</span>}
+                    </td>
+                    <td className="py-2">
+                      {LABEL[i.status]}
+                      {i.cached && i.person && <span className="block text-xs text-slate-500">asked before, no credit</span>}
+                      {i.error && <span className="block text-xs text-amber-700 dark:text-amber-300">{i.error}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

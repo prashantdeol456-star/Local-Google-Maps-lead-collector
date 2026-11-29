@@ -44,6 +44,7 @@ import { createAiNavigator, type AiNavigator } from "./providers/ai/index.js";
 import { AiNavigationService } from "./services/ai/navigationService.js";
 import { integrationRoutes } from "./api/routes/integrations.js";
 import { linkedinRoutes } from "./api/routes/linkedin.js";
+import { ProfileLookupService } from "./services/linkedin/profileLookup.js";
 import { LinkedInService } from "./services/linkedin/linkedinService.js";
 import { contactRoutes } from "./api/routes/contacts.js";
 import { linkedinOutreachRoutes } from "./api/routes/linkedinOutreach.js";
@@ -319,7 +320,6 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   await app.register(preferenceRoutes, { preferences });
   await app.register(aiRoutes, { navigation });
   await app.register(integrationRoutes, { integrations, worker: webhookWorker });
-  await app.register(linkedinRoutes, { linkedin, timeZone: config.timeZone });
   await app.register(contactRoutes, { contacts, channelTemplates, logs: campaignLogs });
   await app.register(linkedinOutreachRoutes, { outreach: linkedinOutreach });
   await app.register(socialRoutes, { social });
@@ -335,6 +335,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   const apollo = new ApolloService(db, new ApolloClient(apolloFetch ?? fetch), new SecretBox(config.sessionSecret, "apollo-keys"), {
     importContacts: (fileName, data, listName) => contacts.importSheet(fileName, data, listName),
   });
+  await app.register(linkedinRoutes, { linkedin, profiles: new ProfileLookupService(apollo, linkedin), timeZone: config.timeZone });
   await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, apollo, snov });
   await app.register(messageRoutes, { unified: new UnifiedInboxService({ whatsapp: waChats, inbox }), contacts: new ChatContactsService(db) });
   await app.register(engagementWebhookRoutes, { engagement });

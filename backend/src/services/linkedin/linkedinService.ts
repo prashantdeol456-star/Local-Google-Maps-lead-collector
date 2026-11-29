@@ -16,7 +16,7 @@ import { parseConnectionsCsv, type CsvRowError } from "./csvImport.js";
 // LinkedIn profiles saved by hand (LinkedIn Helper extension, CSV import, admin edits).
 // Separate from Google Maps leads: no dedupe with them, no campaigns.
 
-export type LinkedInSource = "extension" | "csv" | "admin";
+export type LinkedInSource = "extension" | "csv" | "admin" | "apollo";
 
 const MAX_ITEMS = 20;
 const SCALARS = ["name", "headline", "company", "location", "birthday", "address", "connectedSince", "notes", "tag"] as const;
@@ -123,9 +123,10 @@ export class LinkedInService {
   /**
    * Saves one profile, keyed by its canonical profile URL. On an existing profile, filled-in
    * values replace the stored ones (the newest reading wins), empty values never clear anything,
-   * and emails/phones/websites/IMs are merged.
+   * and emails/phones/websites/IMs are merged. With `fillOnly` (data from a provider, which may be
+   * older than what was read on LinkedIn) only empty fields are filled.
    */
-  async save(input: LinkedInLeadInput, source: LinkedInSource): Promise<SaveResult> {
+  async save(input: LinkedInLeadInput, source: LinkedInSource, opts: { fillOnly?: boolean } = {}): Promise<SaveResult> {
     const profileUrl = normalizeLinkedInProfileUrl(input.profileUrl);
     if (!profileUrl) throw Errors.badRequest("profileUrl: not a LinkedIn profile URL (linkedin.com/in/…)");
     const name = clean(input.name);
@@ -165,7 +166,7 @@ export class LinkedInService {
         return { result: "new", lead: toLinkedInView(created) };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        return this.save(input, source); // saved by a parallel request a moment ago: merge into it
+        return this.save(input, source, opts); // saved by a parallel request a moment ago: merge into it
       }
     }
 
@@ -173,7 +174,7 @@ export class LinkedInService {
     const patch: Partial<LinkedInLeadData> = {};
     for (const field of SCALARS) {
       const value = clean(input[field]);
-      if (value && value !== current[field]) patch[field] = value;
+      if (value && value !== current[field] && !(opts.fillOnly && current[field])) patch[field] = value;
     }
     const emails = union(current.emails, lists.emails, emailKey);
     const phones = union(current.phones, lists.phones, phoneKey);
@@ -188,8 +189,8 @@ export class LinkedInService {
       hasPhone: phones.length > 0,
     });
     // A newer reading of the profile replaces the whole history (positions change, not add up).
-    if (history.experience.length) patch.experience = JSON.stringify(history.experience);
-    if (history.education.length) patch.education = JSON.stringify(history.education);
+    if (history.experience.length && !(opts.fillOnly && current.experience.length)) patch.experience = JSON.stringify(history.experience);
+    if (history.education.length && !(opts.fillOnly && current.education.length)) patch.education = JSON.stringify(history.education);
     return { result: "updated", lead: toLinkedInView(await this.repos.linkedinLeads.update(existing.id, patch)) };
   }
 

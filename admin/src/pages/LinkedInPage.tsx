@@ -4,6 +4,7 @@ import { ConfirmButton, DateRangeFilter, EmptyState, ErrorBox, PageHeader, Pagin
 import { api, qs, withViewOwner } from "../lib/api";
 import { formatDate, formatNumber, safeHref } from "../lib/format";
 import { Link, navigate, setSearchParams, useSearchParams } from "../lib/router";
+import { ProfileLookupCard } from "./LinkedInProfileLookup";
 import type { LinkedInFacets, LinkedInImportResult, LinkedInLead, LinkedInLeadPage } from "../lib/types";
 
 // LinkedIn leads: profiles saved with the LinkedIn Helper extension or imported from
@@ -11,7 +12,7 @@ import type { LinkedInFacets, LinkedInImportResult, LinkedInLead, LinkedInLeadPa
 
 const PAGE_SIZE = 50;
 
-const SOURCE_LABEL: Record<string, string> = { extension: "Extension", csv: "CSV import", admin: "Admin" };
+const SOURCE_LABEL: Record<string, string> = { extension: "Extension", csv: "CSV import", admin: "Admin", apollo: "Apollo (profile link)" };
 
 function ImportCard({ onDone }: { onDone: () => void }) {
   const client = useQueryClient();
@@ -97,6 +98,9 @@ export function LinkedInLeadsPage() {
   const [search, setSearch] = useState(q);
   const [companyInput, setCompanyInput] = useState(company);
   const [importing, setImporting] = useState(false);
+  // null: closed; otherwise the links it was opened with
+  const [lookup, setLookup] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState<Map<string, string>>(new Map()); // lead id → profile link
 
   const filters = { q, company, tag, source, hasEmail, hasPhone, hasWebsite, from, to };
   const list = useQuery({
@@ -128,6 +132,9 @@ export function LinkedInLeadsPage() {
         subtitle="Profiles you saved with the LinkedIn Helper extension or imported from LinkedIn. Kept separate from Google Maps leads."
         actions={
           <>
+            <button className="btn" onClick={() => setLookup([])}>
+              Get by profile link
+            </button>
             {!importing && (
               <button className="btn" onClick={() => setImporting(true)}>
                 Import CSV
@@ -147,6 +154,7 @@ export function LinkedInLeadsPage() {
         <StatCard label="With website" value={facets.data?.withWebsite} icon="🌐" tone="slate" />
       </div>
 
+      {lookup && <ProfileLookupCard key={lookup.join()} initialLinks={lookup} onDone={() => setLookup(null)} />}
       {importing && <ImportCard onDone={() => setImporting(false)} />}
 
       <div className="card">
@@ -181,7 +189,7 @@ export function LinkedInLeadsPage() {
           {select("hasEmail", hasEmail, [["", "Any"], ["true", "Has email"], ["false", "No email"]], "Email")}
           {select("hasPhone", hasPhone, [["", "Any"], ["true", "Has phone"], ["false", "No phone"]], "Phone")}
           {select("hasWebsite", hasWebsite, [["", "Any"], ["true", "Has website"], ["false", "No website"]], "Website")}
-          {select("source", source, [["", "All sources"], ["extension", "Extension"], ["csv", "CSV import"], ["admin", "Admin"]], "Source")}
+          {select("source", source, [["", "All sources"], ["extension", "Extension"], ["csv", "CSV import"], ["admin", "Admin"], ["apollo", "Apollo (profile link)"]], "Source")}
           <div className="space-y-1 sm:col-span-2">
             <span className="label block">Date added</span>
             <DateRangeFilter from={from} to={to} onChange={(f, t) => setSearchParams({ from: f, to: t, page: null })} />
@@ -202,6 +210,24 @@ export function LinkedInLeadsPage() {
           )}
         </div>
 
+        {picked.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-5 py-3 text-sm dark:border-slate-800">
+            <span>{picked.size} selected</span>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setLookup([...picked.values()]);
+                setPicked(new Map());
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              Get details from Apollo…
+            </button>
+            <button className="btn" onClick={() => setPicked(new Map())}>
+              Clear selection
+            </button>
+          </div>
+        )}
         {list.isPending && <Spinner />}
         {list.error && (
           <div className="p-4">
@@ -218,6 +244,21 @@ export function LinkedInLeadsPage() {
             <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
               <thead className="bg-slate-50 dark:bg-slate-900/60">
                 <tr>
+                  <th className="th">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on this page"
+                      checked={list.data.items.every((l) => picked.has(l.id))}
+                      onChange={(e) => {
+                        const next = new Map(picked);
+                        for (const l of list.data.items) {
+                          if (e.target.checked) next.set(l.id, l.profileUrl);
+                          else next.delete(l.id);
+                        }
+                        setPicked(next);
+                      }}
+                    />
+                  </th>
                   <th className="th">Name</th>
                   <th className="th">Headline / company</th>
                   <th className="th">Contact</th>
@@ -228,6 +269,19 @@ export function LinkedInLeadsPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {list.data.items.map((l) => (
                   <tr key={l.id} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/40" onClick={() => navigate(`/linkedin/${l.id}`)}>
+                    <td className="td" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${l.name}`}
+                        checked={picked.has(l.id)}
+                        onChange={(e) => {
+                          const next = new Map(picked);
+                          if (e.target.checked) next.set(l.id, l.profileUrl);
+                          else next.delete(l.id);
+                          setPicked(next);
+                        }}
+                      />
+                    </td>
                     <td className="td font-medium">
                       <Link to={`/linkedin/${l.id}`} className="hover:text-brand-600" onClick={(e) => e.stopPropagation()}>
                         {l.name}

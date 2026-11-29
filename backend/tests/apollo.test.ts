@@ -27,6 +27,20 @@ const fakeApollo = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.pathname.endsWith("/people/match")) {
     const id = url.searchParams.get("id");
+    const li = url.searchParams.get("linkedin_url");
+    if (li) {
+      const slug = li.slice(li.lastIndexOf("/") + 1);
+      if (slug === "nobody") return json({ person: null });
+      credits = { ...credits, consumed: credits.consumed + 1, left_over: credits.left_over - 1 };
+      return json({
+        person: {
+          id: `p-${slug}`, name: slug === "ravi-kumar" ? "Ravi Kumar" : "Someone Else", title: "Purchase Head", headline: "Purchase Head at Nimbus Retail", email: `${slug}@nimbus.example.in`, email_status: "verified",
+          linkedin_url: slug === "wrong-link" ? "http://www.linkedin.com/in/other-person" : `http://www.linkedin.com/in/${slug}`, city: "Noida", state: "Uttar Pradesh", country: "India", match_confidence: "high",
+          organization: { name: "Nimbus Retail", primary_domain: "nimbus.example.in" },
+          employment_history: [{ title: "Purchase Head", organization_name: "Nimbus Retail", start_date: "2021-04-01", end_date: null, current: true }, { title: "Buyer", organization_name: "Old Mart", start_date: "2018-01-01", end_date: "2021-03-01", current: false }],
+        },
+      });
+    }
     if (id === "p1aaaaaaaa") {
       credits = { ...credits, consumed: credits.consumed + 1, left_over: credits.left_over - 1 };
       return json({ person: { id, name: "Asha Verma", first_name: "Asha", last_name: "Verma", title: "HR Manager", email: "Asha.Verma@acme.example.in", email_status: "verified", linkedin_url: "http://www.linkedin.com/in/asha-verma", city: "Noida", country: "India", match_confidence: "high", organization: { name: "Acme Infotech", primary_domain: "acme.example.in" } } });
@@ -117,5 +131,69 @@ describe("Apollo people search", () => {
     expect(calls.filter((c) => c.url.pathname.endsWith("/people/match")).length).toBe(before);
     // B's search does not show A's revealed people.
     expect((await req("POST", "/api/enrich/apollo/search", { titles: ["HR"] })).json().people[0].revealed).toBeNull();
+  });
+});
+
+describe("LinkedIn Leads: details by profile link", () => {
+  it("saves the people behind the links, never pays twice and never overwrites what was read on LinkedIn", async () => {
+    credits = { limit: 100, consumed: 10, left_over: 90 };
+    const c = await customer("ap_c");
+    const req = (method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => t.app.inject({ method, url, headers: c.session, ...(payload !== undefined ? { payload: payload as object } : {}) });
+    expect((await req("POST", "/api/linkedin/profile-lookup", { links: ["https://www.linkedin.com/in/ravi-kumar"] })).json().error.message).toMatch(/Apollo API key/);
+    await req("PUT", "/api/enrich/apollo/key", { key: "THIRDKEY123456789abcd" });
+    // Saved earlier by hand: its headline must stay.
+    await req("POST", "/api/linkedin/leads", { lead: { profileUrl: "https://www.linkedin.com/in/saved-one", name: "Saved One", headline: "Read on LinkedIn" } });
+
+    const matches = () => calls.filter((x) => x.url.pathname.endsWith("/people/match")).length;
+    const before = matches();
+    const links = ["https://in.linkedin.com/in/Ravi-Kumar/?utm=1", "linkedin.com/in/ravi-kumar", "https://www.linkedin.com/in/nobody", "https://www.linkedin.com/in/wrong-link", "https://www.linkedin.com/company/acme", "https://www.linkedin.com/in/saved-one"];
+    const res = await req("POST", "/api/linkedin/profile-lookup", { links, tag: "Buyers" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().items.map((i: { status: string }) => i.status)).toEqual(["new", "not_found", "mismatch", "invalid", "updated"]);
+    expect(res.json().creditsLeft).toBe(87);
+    expect(matches() - before).toBe(4);
+    const call = calls.filter((x) => x.url.pathname.endsWith("/people/match")).at(-1)!;
+    expect(call.url.searchParams.get("linkedin_url")).toBe("https://www.linkedin.com/in/saved-one");
+    expect(call.url.searchParams.get("reveal_phone_number")).toBe("false");
+    expect(call.url.searchParams.get("reveal_personal_emails")).toBe("false");
+
+    const leads = (await req("GET", "/api/linkedin/leads?source=apollo")).json().items;
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({ profileUrl: "https://www.linkedin.com/in/ravi-kumar", name: "Ravi Kumar", headline: "Purchase Head at Nimbus Retail", company: "Nimbus Retail", location: "Noida, Uttar Pradesh, India", emails: ["ravi-kumar@nimbus.example.in"], tag: "Buyers" });
+    expect(leads[0].experience.map((e: { dates: string }) => e.dates)).toEqual(["Apr 2021 – Present", "Jan 2018 – Mar 2021"]);
+    const saved = (await req("GET", "/api/linkedin/leads?q=Saved")).json().items[0];
+    expect(saved).toMatchObject({ name: "Saved One", headline: "Read on LinkedIn", company: "Nimbus Retail", emails: ["saved-one@nimbus.example.in"], source: "admin" });
+
+    // Again (also the ones Apollo did not know): from the ledger, free.
+    const again = (await req("POST", "/api/linkedin/profile-lookup", { links })).json().items;
+    expect(again.filter((i: { cached: boolean }) => i.cached)).toHaveLength(4);
+    expect(matches() - before).toBe(4);
+    // Someone already paid for in people search is free by link too.
+    await req("POST", "/api/enrich/apollo/reveal", { ids: ["p1aaaaaaaa"] });
+    const paid = matches();
+    expect((await req("POST", "/api/linkedin/profile-lookup", { links: ["https://www.linkedin.com/in/asha-verma"] })).json().items[0]).toMatchObject({ status: "new", cached: true, person: { name: "Asha Verma" } });
+    expect(matches()).toBe(paid);
+
+    const sheet = "Name,Profile\nRavi,https://www.linkedin.com/in/ravi-kumar\nX,see linkedin.com/in/x-y-1 and https://in.linkedin.com/in/ravi-kumar/\n";
+    expect((await req("POST", "/api/linkedin/profile-links", { fileName: "a.csv", data: Buffer.from(sheet).toString("base64") })).json()).toEqual({ links: ["https://www.linkedin.com/in/ravi-kumar", "https://www.linkedin.com/in/x-y-1"], total: 2 });
+    expect((await req("POST", "/api/linkedin/profile-links", { fileName: "a.csv", data: Buffer.from("Name\nRavi\n").toString("base64") })).statusCode).toBe(400);
+  });
+
+  it("stops at the credit margin, and stops paying Apollo when the platform balance is used up", async () => {
+    const d = await customer("ap_d");
+    const req = (method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => t.app.inject({ method, url, headers: d.session, ...(payload !== undefined ? { payload: payload as object } : {}) });
+    credits = { limit: 10, consumed: 9, left_over: 1 };
+    await req("PUT", "/api/enrich/apollo/key", { key: "FOURTHKEY123456789abcd" });
+    const matches = () => calls.filter((x) => x.url.pathname.endsWith("/people/match")).length;
+    let before = matches();
+    expect((await req("POST", "/api/linkedin/profile-lookup", { links: ["https://www.linkedin.com/in/ravi-kumar"] })).json().items[0].status).toBe("blocked");
+    expect(matches()).toBe(before);
+
+    credits = { limit: 100, consumed: 0, left_over: 100 };
+    await t.db.adminUser.update({ where: { id: d.id }, data: { freeLeadsUsed: 1000, creditBalancePaise: 0 } });
+    before = matches();
+    const items = (await req("POST", "/api/linkedin/profile-lookup", { links: ["https://www.linkedin.com/in/aa-one", "https://www.linkedin.com/in/bb-two"] })).json().items;
+    expect(items.map((i: { status: string }) => i.status)).toEqual(["not_saved", "failed"]);
+    expect(matches() - before).toBe(1);
   });
 });
