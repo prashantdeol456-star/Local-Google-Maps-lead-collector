@@ -12,6 +12,7 @@ interface Status {
   razorpay: { source: Source; keyId: string | null; mode: "test" | "live" | null; webhookSecretSet: boolean; webhookUrl: string };
   meta: { source: Source; appId: string | null; redirectUrl: string };
   linkedin: { source: Source; clientId: string | null; redirectUrl: string };
+  linkedin_page: { source: Source; clientId: string | null; redirectUrl: string };
   google: { source: Source; clientId: string | null; redirectUrl: string };
 }
 
@@ -60,7 +61,7 @@ interface Field {
   placeholder?: string;
 }
 
-function KeysForm({ provider, fields, saved, extra }: { provider: "razorpay" | "meta" | "linkedin" | "google"; fields: Field[]; saved: boolean; extra?: ReactNode }) {
+function KeysForm({ provider, fields, saved, extra }: { provider: "razorpay" | "meta" | "linkedin" | "linkedin_page" | "google"; fields: Field[]; saved: boolean; extra?: ReactNode }) {
   const client = useQueryClient();
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.name, f.secret ? "" : (f.value ?? "")])));
   const done = (data: Status) => {
@@ -221,6 +222,38 @@ export function PlatformIntegrationsPage() {
               <div className="space-y-1">
                 <span className="label">Redirect URL</span>
                 <Copy value={s.linkedin.redirectUrl} />
+              </div>
+            }
+          />
+        </Card>
+
+        <Card
+          title="LinkedIn page app (Community Management API)"
+          source={s.linkedin_page.source}
+          steps={[
+            <>
+              linkedin.com/developers → Create app: a <b>new</b> app, not the one above. LinkedIn gives the Community Management API only to an app without other products, and the company page must be verified for it.
+            </>,
+            <>
+              Products → <b>Community Management API</b> → request access (Development tier). Describe it as looking after your own company pages: reading comments and reactions and answering as the page. LinkedIn may say no.
+            </>,
+            <>Auth → Authorized redirect URLs: paste the Redirect URL below. Copy the <b>Client ID</b> and <b>Client Secret</b> here and Save.</>,
+            <>
+              For customers&apos; pages LinkedIn also wants the <b>Standard tier</b> (with a screen recording). If it approves other permissions than asked by default, set <code>LINKEDIN_PAGE_SCOPES</code> in Render.
+            </>,
+          ]}
+        >
+          <KeysForm
+            provider="linkedin_page"
+            saved={s.linkedin_page.source === "panel"}
+            fields={[
+              { name: "clientId", label: "Client ID", value: s.linkedin_page.clientId, placeholder: "86abc…" },
+              { name: "clientSecret", label: "Client Secret", secret: true },
+            ]}
+            extra={
+              <div className="space-y-1">
+                <span className="label">Redirect URL</span>
+                <Copy value={s.linkedin_page.redirectUrl} />
               </div>
             }
           />

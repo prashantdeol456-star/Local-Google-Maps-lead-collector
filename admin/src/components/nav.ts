@@ -49,6 +49,7 @@ export const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: "/whatsapp-chat", label: "WhatsApp Chat", icon: "✆" },
       { to: "/inbox", label: "AI Inbox", icon: "✦" },
       { to: "/engagement", label: "Social Engagement", icon: "♥" },
+      { to: "/linkedin-page", label: "LinkedIn Page", icon: "in" },
       { to: "/social", label: "Social Accounts", icon: "◎" },
     ],
   },

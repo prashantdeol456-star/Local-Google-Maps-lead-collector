@@ -48,6 +48,7 @@ const CUSTOMER_ROUTES = new RegExp(
       // AI Inbox and social accounts (phase C2); the LinkedIn inbox (extension) stays with super admins
       "inbox/(ai-config|secrets/:name|test/:what|settings|status|conversations|refresh)",
       "inbox/conversations/:id|inbox/conversations/:id/(ai-reply|send|handled|mode|read)|inbox/media/:id/:n|inbox/drafts/:id/(approve|dismiss)",
+      "social/linkedin-page|social/linkedin-page/:id/(posts|post|reply)",
       "social/(providers|accounts|connect/:provider)|social/accounts/:id|social/accounts/:id/check",
       // Email finder (their own Hunter key) for Contact Finder
       "enrich/(status|hunter-key|refresh|find-email|verify-email|domain-emails|template\\.csv|jobs)|enrich/jobs/:id|enrich/jobs/:id/(export\\.csv|to-contacts)|enrich/jobs/:id/:action|enrich/apollo/(status|key|refresh|search|reveal|to-contacts)|enrich/snov/(status|key|refresh)",

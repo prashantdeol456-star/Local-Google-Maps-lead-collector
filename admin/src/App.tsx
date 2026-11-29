@@ -14,6 +14,7 @@ import { WhatsAppTemplatesPage } from "./pages/WhatsAppTemplatesPage";
 import { OptOutsPage } from "./pages/OptOutsPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LeadDetailPage } from "./pages/LeadDetailPage";
+import { LinkedInCompanyPage } from "./pages/LinkedInCompanyPage";
 import { LeadsPage } from "./pages/LeadsPage";
 import { LinkedInLeadDetailPage, LinkedInLeadsPage } from "./pages/LinkedInPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -69,6 +70,7 @@ function Routes({ admin }: { admin: Admin }) {
   if (path === "/inbox") return <InboxPage />;
   if (path === "/messages") return <MessagesPage />;
   if (path === "/email-finder") return <EmailFinderPage />;
+  if (path === "/linkedin-page") return <LinkedInCompanyPage />;
   if (path === "/engagement") return <EngagementPage />;
   if (path === "/collections") return <CollectionsPage />;
   if ((params = matchPath("/collections/:id", path))) return <CollectionDetailPage key={params.id} id={params.id!} />;

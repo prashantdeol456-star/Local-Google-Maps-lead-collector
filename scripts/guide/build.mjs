@@ -346,6 +346,31 @@ const PROFILE_DEMO = {
   ],
 };
 
+/** What the guide shows on the LinkedIn Page screen (made-up page and people). */
+const LINKEDIN_PAGE_DEMO = {
+  pages: { items: [{ id: "lp1", name: "Demo Shop Pvt Ltd", status: "connected", lastError: null, tokenExpiresAt: "2027-01-20T00:00:00.000Z" }] },
+  posts: {
+    page: 1,
+    more: false,
+    items: [
+      { urn: "urn:li:share:7000000000001", text: "We are opening a new service centre in Noida next month. Free check-up for the first 50 visitors! #Noida", publishedAt: 1764050000000, url: "https://www.linkedin.com/feed/update/urn:li:share:7000000000001/", comments: 3, reactions: 42, reposts: 6 },
+      { urn: "urn:li:share:7000000000002", text: "Meet our team at the Delhi Trade Fair, hall 4.", publishedAt: 1763700000000, url: "https://www.linkedin.com/feed/update/urn:li:share:7000000000002/", comments: 0, reactions: 18, reposts: 1 },
+    ],
+  },
+  post: {
+    comments: [
+      { urn: "c1", text: "Which sector in Noida? And is the check-up free for laptops too?", at: 1764060000000, parent: null, replies: 1, likes: 2, by: { name: "Asha Verma", kind: "member" } },
+      { urn: "c2", text: "Sector 62, and yes, laptops too.", at: 1764063000000, parent: "c1", replies: 0, likes: 1, by: { name: "Your page", kind: "page" } },
+      { urn: "c3", text: "Great news, congratulations!", at: 1764066000000, parent: null, replies: 0, likes: 0, by: { name: "LinkedIn member", kind: "member" } },
+    ],
+    reactions: [
+      { by: { name: "Asha Verma", kind: "member" }, type: "PRAISE", at: 1764060000000 },
+      { by: { name: "Rohit Mehta", kind: "member" }, type: "LIKE", at: 1764059000000 },
+      { by: { name: "LinkedIn member", kind: "member" }, type: "INTEREST", at: 1764058000000 },
+    ],
+  },
+};
+
 /** What the guide shows for an Apollo search (made-up people). */
 const APOLLO_DEMO = {
   total: 1842,
@@ -428,10 +453,18 @@ async function shoot(page) {
   await page.setRequestInterception(true);
   const apolloDemo = (req) => {
     if (req.url().endsWith("/api/enrich/apollo/search")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(APOLLO_DEMO) });
+    else if (req.url().endsWith("/api/social/linkedin-page")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(LINKEDIN_PAGE_DEMO.pages) });
+    else if (req.url().includes("/api/social/linkedin-page/lp1/posts")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(LINKEDIN_PAGE_DEMO.posts) });
+    else if (req.url().includes("/api/social/linkedin-page/lp1/post?")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(LINKEDIN_PAGE_DEMO.post) });
     else if (req.url().endsWith("/api/linkedin/profile-lookup")) req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(PROFILE_DEMO) });
     else req.continue();
   };
   page.on("request", apolloDemo);
+  await shot("36-linkedin-page", "/admin/linkedin-page", async () => {
+    await pause(800);
+    await clickText("Comments and reactions");
+    await pause(800);
+  });
   await shot("35-linkedin-profile-link", "/admin/linkedin", async () => {
     await clickText("Get by profile link");
     await pause(800);

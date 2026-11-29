@@ -11,11 +11,12 @@ export class MaintenanceWorker {
 
   constructor(
     private readonly repos: Repositories,
-    private readonly opts: { now?: () => Date; log?: (msg: string) => void } = {},
+    private readonly opts: { now?: () => Date; log?: (msg: string) => void; also?: () => Promise<unknown> } = {},
   ) {}
 
   async run(): Promise<{ sessions: number; deliveredWebhooks: number; failedWebhooks: number }> {
     const now = this.opts.now?.() ?? new Date();
+    await this.opts.also?.();
     const result = {
       sessions: await this.repos.sessions.deleteExpired(now),
       deliveredWebhooks: await this.repos.webhooks.deleteOld("delivered", new Date(now.getTime() - RETENTION_DAYS.deliveredWebhooks * DAY)),

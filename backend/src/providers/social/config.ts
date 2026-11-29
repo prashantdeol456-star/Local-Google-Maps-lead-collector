@@ -29,6 +29,12 @@ export const DEFAULT_GOOGLE_SCOPES = ["https://www.googleapis.com/auth/youtube.f
 /** "Sign In with LinkedIn using OpenID Connect" + "Share on LinkedIn" products. */
 export const DEFAULT_LINKEDIN_SCOPES = ["openid", "profile", "email", "w_member_social"];
 
+/**
+ * Company page (Community Management API, its own LinkedIn app): posts, comments and reactions of
+ * pages the member administers, commenting as the page, names of people who engaged.
+ */
+export const DEFAULT_LINKEDIN_PAGE_SCOPES = ["r_basicprofile", "rw_organization_admin", "r_organization_social", "r_organization_social_feed", "w_organization_social_feed"];
+
 const SocialEnv = z.object({
   META_APP_ID: z.preprocess(empty, z.string().trim().regex(/^\d+$/, "must be the numeric App ID").optional()),
   META_APP_SECRET: text,
@@ -37,6 +43,9 @@ const SocialEnv = z.object({
   LINKEDIN_CLIENT_ID: text,
   LINKEDIN_CLIENT_SECRET: text,
   LINKEDIN_SCOPES: text,
+  LINKEDIN_PAGE_CLIENT_ID: text,
+  LINKEDIN_PAGE_CLIENT_SECRET: text,
+  LINKEDIN_PAGE_SCOPES: text,
   GOOGLE_CLIENT_ID: z.preprocess(empty, z.string().trim().regex(/\.apps\.googleusercontent\.com$/, "must end with .apps.googleusercontent.com").optional()),
   GOOGLE_CLIENT_SECRET: text,
   /** Address the browser uses for this backend; the OAuth redirect URIs are built from it. */
@@ -46,6 +55,10 @@ const SocialEnv = z.object({
 export interface SocialConfig {
   meta: { appId: string; appSecret: string; graphVersion: string; scopes: string[] } | null;
   linkedin: { clientId: string; clientSecret: string; scopes: string[] } | null;
+  /** LinkedIn app with the Community Management API (LinkedIn wants it separate from the login app) */
+  linkedinPage?: { clientId: string; clientSecret: string; scopes: string[] } | null;
+  /** Scopes LinkedIn approved for that app, when they differ from the default */
+  linkedinPageScopes?: string[];
   /** Google Cloud OAuth client (YouTube Data API) */
   google?: { clientId: string; clientSecret: string; scopes: string[] } | null;
   /** e.g. http://localhost:3000 (no trailing slash) */
@@ -76,6 +89,11 @@ export function parseSocialConfig(env: Record<string, string | undefined>, fallb
     linkedin: e.LINKEDIN_CLIENT_ID
       ? { clientId: e.LINKEDIN_CLIENT_ID, clientSecret: e.LINKEDIN_CLIENT_SECRET!, scopes: list(e.LINKEDIN_SCOPES, DEFAULT_LINKEDIN_SCOPES) }
       : null,
+    linkedinPage:
+      e.LINKEDIN_PAGE_CLIENT_ID && e.LINKEDIN_PAGE_CLIENT_SECRET
+        ? { clientId: e.LINKEDIN_PAGE_CLIENT_ID, clientSecret: e.LINKEDIN_PAGE_CLIENT_SECRET, scopes: list(e.LINKEDIN_PAGE_SCOPES, DEFAULT_LINKEDIN_PAGE_SCOPES) }
+        : null,
+    linkedinPageScopes: list(e.LINKEDIN_PAGE_SCOPES, DEFAULT_LINKEDIN_PAGE_SCOPES),
     google: e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET ? { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET, scopes: DEFAULT_GOOGLE_SCOPES } : null,
     redirectBaseUrl: (e.SOCIAL_REDIRECT_BASE_URL ?? fallbackBase).replace(/\/+$/, ""),
   };

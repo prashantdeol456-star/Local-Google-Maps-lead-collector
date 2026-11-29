@@ -786,7 +786,7 @@ export interface CampaignLogRepository {
 
 // ---- Social accounts (OAuth) ----
 
-export type SocialPlatform = "facebook_page" | "instagram" | "linkedin" | "youtube_channel";
+export type SocialPlatform = "facebook_page" | "instagram" | "linkedin" | "youtube_channel" | "linkedin_page";
 
 export interface SocialAccountRecord {
   id: string;

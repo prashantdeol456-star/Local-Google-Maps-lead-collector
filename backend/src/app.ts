@@ -43,6 +43,9 @@ import { aiRoutes } from "./api/routes/ai.js";
 import { createAiNavigator, type AiNavigator } from "./providers/ai/index.js";
 import { AiNavigationService } from "./services/ai/navigationService.js";
 import { integrationRoutes } from "./api/routes/integrations.js";
+import { linkedinPageRoutes } from "./api/routes/linkedinPage.js";
+import { LinkedInPageApi } from "./services/social/linkedinPageApi.js";
+import { LinkedInPageService } from "./services/social/linkedinPageService.js";
 import { linkedinRoutes } from "./api/routes/linkedin.js";
 import { ProfileLookupService } from "./services/linkedin/profileLookup.js";
 import { LinkedInService } from "./services/linkedin/linkedinService.js";
@@ -205,6 +208,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
     razorpay: razorpayFromEnv(process.env),
     meta: config.social.meta,
     linkedin: config.social.linkedin,
+    linkedinPage: config.social.linkedinPage,
     google: config.social.google,
     metaGraphVersion: process.env.META_GRAPH_VERSION || "v26.0",
   }, { publicBaseUrl: config.publicBaseUrl, fetch: razorpayFetch });
@@ -236,7 +240,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   const integrations = new IntegrationService(repos, webhookSecrets, bus, (msg) => app.log.error(msg));
   integrations.start();
   const webhookWorker = new WebhookWorker(repos, webhookSecrets, { log: (msg) => app.log.error(msg) });
-  const maintenance = new MaintenanceWorker(repos, { log: (msg) => app.log.info(msg) });
+  const maintenance = new MaintenanceWorker(repos, { log: (msg) => app.log.info(msg), also: () => social.clearExpiredPageNames() });
   const navigation = new AiNavigationService(aiNavigator === undefined ? createAiNavigator(config.ai) : aiNavigator, config.ai, repos);
   const waTracking = new WhatsAppTrackingService(repos, waProvider.name, bus);
   const waChats = new WhatsAppChatService(db, {
@@ -323,6 +327,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   await app.register(contactRoutes, { contacts, channelTemplates, logs: campaignLogs });
   await app.register(linkedinOutreachRoutes, { outreach: linkedinOutreach });
   await app.register(socialRoutes, { social });
+  await app.register(linkedinPageRoutes, { pages: new LinkedInPageService(social, new LinkedInPageApi(socialFetch ?? fetch)) });
   await app.register(socialLeadRoutes, { socialLeads: new SocialLeadService(db, repos), timeZone: config.timeZone });
   await app.register(inboxRoutes, { inbox, worker: inboxWorker, runtime: inboxRuntime });
   await app.register(engagementRoutes, { engagement });

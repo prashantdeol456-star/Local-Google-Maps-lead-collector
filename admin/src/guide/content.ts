@@ -476,6 +476,24 @@ export const GUIDE: GuideSection[] = [
     ],
   },
   {
+    id: "linkedin-page",
+    title: "LinkedIn Page (company page comments and reactions)",
+    audience: "all",
+    pages: ["/linkedin-page"],
+    image: img("36-linkedin-page", "LinkedIn Page: a post of your company page with its comments, reactions and a reply as the page"),
+    intro: "Shows how many reactions, comments and reposts your own LinkedIn company page posts got, who commented and reacted, and lets you answer as the page. Everything is read live from LinkedIn; nothing about the people is stored.",
+    steps: [
+      "Social Accounts → LinkedIn company page → “Connect LinkedIn page”. You must be a Super admin of the page. Works once the administrator's LinkedIn app is approved by LinkedIn. Connect again every 8 weeks.",
+      "LinkedIn Page: the newest posts with their counts. Press “Comments and reactions” to see them (up to 100 of each; replies of the first 5 comment threads).",
+      "Press Reply under a comment, or use the box below the comments, and “Post as your page”: it appears on LinkedIn at once.",
+      "Posts are read again every few minutes; “Read again” asks LinkedIn at once. LinkedIn allows a limited number of requests a day.",
+    ],
+    notes: [
+      "LinkedIn's rules: people who like or comment must not be exported, saved as leads, added to Contacts or messaged in bulk. So this screen has no export and no link to leads, and only the person who connected the page sees it (administrators do not).",
+      "LinkedIn gives the name only of members whose settings allow it, and reposts only as a number.",
+    ],
+  },
+  {
     id: "integrations",
     title: "Where each integration is needed",
     audience: "all",
@@ -607,7 +625,7 @@ export const GUIDE: GuideSection[] = [
         ["Team accounts: several people under one customer, chats assigned to a team member", "Not started", "Needs team members (sub-users) with their own logins first."],
         ["WhatsApp Coexistence: same number in the WhatsApp Business app and the API, 6 months of chat history", "Waiting", "Meta Tech Provider status (Embedded Signup) for the platform."],
         ["Social Engagement phase 2: YouTube comments and subscribers", "Built — needs Google setup", "Google Cloud project with the YouTube Data API, OAuth consent screen (youtube.force-ssl) and Google verification for customers' channels; keys on the Integrations page."],
-        ["Social Engagement phase 3: LinkedIn company page comments, reactions, reposts", "Agreed", "LinkedIn Community Management API approval."],
+        ["LinkedIn Page: company page comments, reactions and repost counts, replies as the page (live view; LinkedIn does not allow leads, export or storing)", "Built — needs LinkedIn approval", "A separate LinkedIn app with the Community Management API (Development, then Standard tier); keys on the Integrations page."],
         ["Customers re-download the Maps extension (v0.2.0)", "Recommended", "Fast hands-off collecting: reads the list without opening listings, runs in a background tab, starts the next keyword by itself, notifies when done. Also keeps leads waiting when credit runs out."],
         ["Per-user API tokens and integrations (phase D)", "Pending", "Each customer manages their own tokens and webhooks; final security review."],
         ["Database plan", "Free until 30 Nov 2026", "Upgrade or migrate before it expires."],

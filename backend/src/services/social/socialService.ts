@@ -13,10 +13,15 @@ import { ownerScope } from "../../database/ownerScope.js";
 import { randomBytes } from "node:crypto";
 import type { Repositories, SocialAccountRecord, SocialPlatform } from "../../database/repositories/index.js";
 import type { SocialConfig } from "../../providers/social/config.js";
+import { LinkedInPageApi } from "./linkedinPageApi.js";
 import { Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
 
-export type OAuthProvider = "meta" | "linkedin" | "google";
+export type OAuthProvider = "meta" | "linkedin" | "linkedin_page" | "google";
+
+/** LinkedIn lets a page's own name be kept for eight weeks: connect again after that. */
+const LINKEDIN_PAGE_MAX_MS = 55 * 24 * 60 * 60_000;
+const PAGE_PLACEHOLDER = "LinkedIn Page";
 
 const STATE_TTL_MS = 10 * 60_000;
 const MAX_PENDING_STATES = 50;
@@ -33,6 +38,7 @@ export interface PublicSocialAccount {
   status: string;
   lastError: string | null;
   linkedPageId: string | null;
+  connectedById: string | null;
   lastCheckedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -75,6 +81,7 @@ export class SocialService {
     return {
       meta: { configured: !!this.config.meta, redirectUri: this.redirectUri("meta"), scopes: this.config.meta?.scopes ?? [], graphVersion: this.config.meta?.graphVersion ?? null },
       linkedin: { configured: !!this.config.linkedin, redirectUri: this.redirectUri("linkedin"), scopes: this.config.linkedin?.scopes ?? [] },
+      linkedin_page: { configured: !!this.config.linkedinPage, redirectUri: this.redirectUri("linkedin_page"), scopes: this.config.linkedinPage?.scopes ?? [] },
       google: { configured: !!this.config.google, redirectUri: this.redirectUri("google"), scopes: this.config.google?.scopes ?? [] },
     };
   }
@@ -111,6 +118,7 @@ export class SocialService {
       status: expired ? "expired" : r.status,
       lastError: expired ? "The login expired. Connect again." : r.lastError,
       linkedPageId: meta.pageId ?? null,
+      connectedById: r.connectedById,
       lastCheckedAt: r.lastCheckedAt,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -141,11 +149,12 @@ export class SocialService {
       url.search = new URLSearchParams({ client_id: g.clientId, redirect_uri: this.redirectUri("google"), response_type: "code", scope: g.scopes.join(" "), state, access_type: "offline", prompt: "consent", include_granted_scopes: "true" }).toString();
       return url.toString();
     }
-    const li = this.config.linkedin;
-    if (!li) throw Errors.badRequest("LinkedIn login is not set up: add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET to backend/.env");
+    const li = provider === "linkedin_page" ? this.config.linkedinPage : this.config.linkedin;
+    const which = provider === "linkedin_page" ? "LinkedIn page" : "LinkedIn";
+    if (!li) throw Errors.badRequest(`${which} login is not set up: the administrator adds the ${which} app on the Integrations page`);
     this.states.set(state, { provider, adminId, expiresAt: now + STATE_TTL_MS });
     const url = new URL("https://www.linkedin.com/oauth/v2/authorization");
-    url.search = new URLSearchParams({ response_type: "code", client_id: li.clientId, redirect_uri: this.redirectUri("linkedin"), state, scope: li.scopes.join(" ") }).toString();
+    url.search = new URLSearchParams({ response_type: "code", client_id: li.clientId, redirect_uri: this.redirectUri(provider), state, scope: li.scopes.join(" ") }).toString();
     return url.toString();
   }
 
@@ -165,13 +174,19 @@ export class SocialService {
     // The redirect carries no login: the accounts belong to whoever started the connection.
     const code = query.code;
     const accounts = await ownerScope.run({ userId: pending.adminId, ownerId: pending.adminId, customer: true }, () =>
-      provider === "meta" ? this.connectMeta(code, pending.adminId) : provider === "google" ? this.connectGoogle(code, pending.adminId) : this.connectLinkedIn(code, pending.adminId),
+      provider === "meta"
+        ? this.connectMeta(code, pending.adminId)
+        : provider === "google"
+          ? this.connectGoogle(code, pending.adminId)
+          : provider === "linkedin_page"
+            ? this.connectLinkedInPage(code, pending.adminId)
+            : this.connectLinkedIn(code, pending.adminId),
     );
     await this.repos.agentLogs.create({
       jobId: null,
       action: "social_connected",
       status: "success",
-      message: accounts.map((a) => `${label(a.platform)}: ${a.name}`).join(", "),
+      message: accounts.map(logName).join(", "),
     });
     return accounts;
   }
@@ -352,14 +367,54 @@ export class SocialService {
 
   // ---- LinkedIn ----
 
-  private async connectLinkedIn(code: string, adminId: string) {
-    const li = this.config.linkedin!;
+  /** Company pages the member administers (Community Management API). */
+  private async connectLinkedInPage(code: string, adminId: string) {
+    const token = await this.linkedinToken(code, this.config.linkedinPage!, "linkedin_page");
+    let pages;
+    try {
+      pages = await new LinkedInPageApi(this.fetch).adminPages(token.access_token);
+    } catch (err) {
+      throw new OAuthError(err instanceof Error ? err.message : "LinkedIn did not answer");
+    }
+    if (!pages.length) throw new OAuthError("LinkedIn shows no company page you are a Super admin of.");
+    const saved: SocialAccountRecord[] = [];
+    for (const p of pages) {
+      saved.push(
+        await this.repos.socialAccounts.upsert({
+          platform: "linkedin_page",
+          externalId: p.id,
+          name: p.name,
+          username: null,
+          pictureUrl: null,
+          tokenEnc: this.box.seal(token.access_token),
+          tokenExpiresAt: new Date(this.now() + Math.min((token.expires_in ?? 3600) * 1000, LINKEDIN_PAGE_MAX_MS)),
+          scopes: JSON.stringify((token.scope ?? this.config.linkedinPage!.scopes.join(" ")).split(/[\s,]+/).filter(Boolean)),
+          meta: "{}",
+          connectedById: adminId,
+        }),
+      );
+    }
+    return saved;
+  }
+
+  /** Expired LinkedIn pages lose their name (LinkedIn's storage limit); run by the maintenance job. */
+  async clearExpiredPageNames(): Promise<number> {
+    let n = 0;
+    for (const a of await this.repos.socialAccounts.list()) {
+      if (a.platform !== "linkedin_page" || a.name === PAGE_PLACEHOLDER || !a.tokenExpiresAt || a.tokenExpiresAt.getTime() > this.now()) continue;
+      await this.repos.socialAccounts.update(a.id, { name: PAGE_PLACEHOLDER });
+      n++;
+    }
+    return n;
+  }
+
+  private async linkedinToken(code: string, li: { clientId: string; clientSecret: string }, provider: OAuthProvider) {
     let tokenRes: Response;
     try {
       tokenRes = await this.fetch("https://www.linkedin.com/oauth/v2/accessToken", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri("linkedin"), client_id: li.clientId, client_secret: li.clientSecret }).toString(),
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri(provider), client_id: li.clientId, client_secret: li.clientSecret }).toString(),
         signal: AbortSignal.timeout(15_000),
       });
     } catch {
@@ -367,7 +422,12 @@ export class SocialService {
     }
     const token = (await tokenRes.json().catch(() => null)) as { access_token?: string; expires_in?: number; scope?: string; error_description?: string; error?: string } | null;
     if (!tokenRes.ok || !token?.access_token) throw new OAuthError(`LinkedIn: ${token?.error_description ?? token?.error ?? `HTTP ${tokenRes.status}`}`);
+    return token as { access_token: string; expires_in?: number; scope?: string };
+  }
 
+  private async connectLinkedIn(code: string, adminId: string) {
+    const li = this.config.linkedin!;
+    const token = await this.linkedinToken(code, li, "linkedin");
     const user = await this.linkedinUserinfo(token.access_token);
     const saved = await this.repos.socialAccounts.upsert({
       platform: "linkedin",
@@ -414,6 +474,10 @@ export class SocialService {
         this.googleTokens.delete(id);
         const [c] = await this.youtubeChannels(await this.googleAccessToken(id));
         await this.repos.socialAccounts.update(id, { status: "connected", lastError: null, name: c?.snippet?.title || account.name, pictureUrl: c?.snippet?.thumbnails?.default?.url ?? account.pictureUrl, lastCheckedAt: new Date(this.now()) });
+      } else if (account.platform === "linkedin_page") {
+        const page = (await new LinkedInPageApi(this.fetch).adminPages(token)).find((x) => x.id === account.externalId);
+        if (!page) throw new OAuthError("You are no longer a Super admin of this page");
+        await this.repos.socialAccounts.update(id, { status: "connected", lastError: null, name: page.name, lastCheckedAt: new Date(this.now()) });
       } else if (account.platform === "linkedin") {
         if (!this.config.linkedin) throw new OAuthError("LinkedIn login is not set up in backend/.env");
         const user = await this.linkedinUserinfo(token);
@@ -445,7 +509,7 @@ export class SocialService {
   async disconnect(id: string) {
     const account = await this.repos.socialAccounts.findById(id);
     if (!account || !(await this.repos.socialAccounts.delete(id))) throw Errors.notFound("Account not found");
-    await this.repos.agentLogs.create({ jobId: null, action: "social_disconnected", status: "info", message: `${label(account.platform)}: ${account.name}` });
+    await this.repos.agentLogs.create({ jobId: null, action: "social_disconnected", status: "info", message: logName(account) });
   }
 
   /** For later features (publishing, inbox): the decrypted token of a connected account. */
@@ -455,6 +519,9 @@ export class SocialService {
     return { account, token: this.box.open(account.tokenEnc) };
   }
 }
+
+/** For the activity log, which is kept: no names of LinkedIn pages. */
+const logName = (a: { platform: string; name: string }) => (a.platform === "linkedin_page" ? "LinkedIn page" : `${label(a.platform)}: ${a.name}`);
 
 function label(platform: string) {
   return platform === "facebook_page" ? "Facebook Page" : platform === "instagram" ? "Instagram" : platform === "youtube_channel" ? "YouTube" : "LinkedIn";

@@ -7,8 +7,8 @@ import { setSearchParams, useSearchParams } from "../lib/router";
 // Facebook Pages, Instagram professional accounts and LinkedIn profiles connected with each
 // platform's own login (OAuth). Passwords are typed only on facebook.com / linkedin.com.
 
-type Platform = "facebook_page" | "instagram" | "linkedin" | "youtube_channel";
-type Provider = "meta" | "linkedin" | "google";
+type Platform = "facebook_page" | "instagram" | "linkedin" | "linkedin_page" | "youtube_channel";
+type Provider = "meta" | "linkedin" | "linkedin_page" | "google";
 
 interface SocialAccount {
   id: string;
@@ -29,6 +29,7 @@ interface SocialAccount {
 interface Providers {
   meta: { configured: boolean; redirectUri: string; scopes: string[]; graphVersion: string | null };
   linkedin: { configured: boolean; redirectUri: string; scopes: string[] };
+  linkedin_page: { configured: boolean; redirectUri: string; scopes: string[] };
   google: { configured: boolean; redirectUri: string; scopes: string[] };
 }
 
@@ -36,12 +37,14 @@ const PLATFORM: Record<Platform, { label: string; icon: string; tone: string }> 
   facebook_page: { label: "Facebook Page", icon: "f", tone: "bg-[#1877F2] text-white" },
   instagram: { label: "Instagram", icon: "◎", tone: "bg-gradient-to-br from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white" },
   linkedin: { label: "LinkedIn", icon: "in", tone: "bg-[#0A66C2] text-white" },
+  linkedin_page: { label: "LinkedIn page", icon: "in", tone: "bg-[#0A66C2] text-white" },
   youtube_channel: { label: "YouTube", icon: "▶", tone: "bg-[#FF0000] text-white" },
 };
 
 const CARD: Record<Provider, { title: string; text: string; button: string; platform: Platform }> = {
   meta: { title: "Facebook & Instagram", text: "One login connects every Facebook Page you manage and the Instagram Business/Creator account linked to each.", button: "Connect with Facebook", platform: "facebook_page" },
   linkedin: { title: "LinkedIn", text: "Connects your LinkedIn profile (name, photo, email) and lets the platform post as you.", button: "Connect with LinkedIn", platform: "linkedin" },
+  linkedin_page: { title: "LinkedIn company page", text: "Shows your company page's reactions, comments and repost counts on the LinkedIn Page screen and lets you answer as the page. Connect again every 8 weeks.", button: "Connect LinkedIn page", platform: "linkedin_page" },
   google: { title: "YouTube", text: "Connects your YouTube channel with your Google login: comments and subscribers then come to Social Engagement.", button: "Connect with Google", platform: "youtube_channel" },
 };
 
@@ -99,6 +102,14 @@ function AccountRow({ a, onChanged }: { a: SocialAccount; onChanged: () => void 
 }
 
 function SetupSteps({ provider, info }: { provider: Provider; info: { redirectUri: string } }) {
+  if (provider === "linkedin_page") {
+    return (
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        The administrator sets up a separate LinkedIn app once on the Integrations page. LinkedIn must approve it for the Community Management API; redirect URL{" "}
+        <code className="break-all">{info.redirectUri}</code>.
+      </p>
+    );
+  }
   if (provider === "google") {
     return (
       <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -237,6 +248,7 @@ export function SocialAccountsPage() {
         <div className="mb-6 grid gap-6 lg:grid-cols-2">
           <ConnectCard provider="meta" info={providers.data.meta} />
           <ConnectCard provider="linkedin" info={providers.data.linkedin} />
+          <ConnectCard provider="linkedin_page" info={providers.data.linkedin_page} />
           <ConnectCard provider="google" info={providers.data.google} />
         </div>
       )}
