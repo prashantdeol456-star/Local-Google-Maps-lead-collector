@@ -66,7 +66,7 @@ function KeyCard({ status, onSaved }: { status: Status; onSaved: (s: Status) => 
           if (key.trim()) save.mutate(key.trim());
         }}
       >
-        <input className="input flex-1" type="password" autoComplete="off" placeholder={status.configured ? "Paste a new key to replace it" : "Paste your Hunter API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label="Hunter API key" />
+        <input className="input flex-1" type="password" autoComplete="new-password" placeholder={status.configured ? "Paste a new key to replace it" : "Paste your Hunter API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label="Hunter API key" />
         <button className="btn btn-primary" disabled={save.isPending || !key.trim()}>
           {save.isPending ? "Checking…" : "Save and check"}
         </button>

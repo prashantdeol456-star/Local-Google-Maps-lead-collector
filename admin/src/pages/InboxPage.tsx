@@ -595,7 +595,7 @@ function KeyField({ name, label, info, onSaved }: { name: SecretName; label: str
         <input
           className="input min-w-64 flex-1 font-mono text-sm"
           type="password"
-          autoComplete="off"
+          autoComplete="new-password"
           spellCheck={false}
           placeholder={info.set ? `Saved (${info.hint}) · paste a new one to replace` : "Paste here"}
           value={value}

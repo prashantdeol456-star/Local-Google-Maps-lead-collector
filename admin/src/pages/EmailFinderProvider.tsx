@@ -59,7 +59,7 @@ export function ProviderKeyCard({ name, label, children }: { name: ProviderName;
         <input
           className="input flex-1"
           type="password"
-          autoComplete="off"
+          autoComplete="new-password"
           placeholder={s?.configured ? "Paste a new key to replace it" : `Paste your ${label} API key`}
           value={key}
           onChange={(e) => setKey(e.target.value)}

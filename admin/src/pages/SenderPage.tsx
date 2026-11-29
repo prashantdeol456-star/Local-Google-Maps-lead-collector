@@ -131,10 +131,10 @@ function EmailCard({ view }: { view: SenderView }) {
           {f.provider === "resend" ? (
             <>
               <Field label="Resend API key" hint={view.email?.provider === "resend" ? "enter again to change" : undefined}>
-                <input className="input" type="password" autoComplete="off" required value={f.apiKey} onChange={set("apiKey")} placeholder="re_…" />
+                <input className="input" type="password" autoComplete="new-password" required value={f.apiKey} onChange={set("apiKey")} placeholder="re_…" />
               </Field>
               <Field label="Webhook signing secret" hint="optional, for delivery/open tracking">
-                <input className="input" type="password" autoComplete="off" value={f.webhookSecret} onChange={set("webhookSecret")} placeholder="whsec_…" />
+                <input className="input" type="password" autoComplete="new-password" value={f.webhookSecret} onChange={set("webhookSecret")} placeholder="whsec_…" />
               </Field>
             </>
           ) : (
@@ -149,7 +149,7 @@ function EmailCard({ view }: { view: SenderView }) {
                 <input className="input" autoComplete="off" value={f.user} onChange={set("user")} />
               </Field>
               <Field label="Password / app password">
-                <input className="input" type="password" autoComplete="off" value={f.password} onChange={set("password")} />
+                <input className="input" type="password" autoComplete="new-password" value={f.password} onChange={set("password")} />
               </Field>
             </>
           )}
@@ -210,13 +210,13 @@ function WhatsAppCard({ view }: { view: SenderView }) {
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Access token" hint="permanent system-user token">
-            <input className="input" type="password" autoComplete="off" required value={f.accessToken} onChange={set("accessToken")} placeholder="EAA…" />
+            <input className="input" type="password" autoComplete="new-password" required value={f.accessToken} onChange={set("accessToken")} placeholder="EAA…" />
           </Field>
           <Field label="Phone number ID">
             <input className="input" required inputMode="numeric" value={f.phoneNumberId} onChange={set("phoneNumberId")} />
           </Field>
           <Field label="App secret" hint="optional, verifies webhooks">
-            <input className="input" type="password" autoComplete="off" value={f.appSecret} onChange={set("appSecret")} />
+            <input className="input" type="password" autoComplete="new-password" value={f.appSecret} onChange={set("appSecret")} />
           </Field>
           <Field label="Webhook verify token" hint="optional, 8+ characters you choose">
             <input className="input" autoComplete="off" value={f.verifyToken} onChange={set("verifyToken")} />

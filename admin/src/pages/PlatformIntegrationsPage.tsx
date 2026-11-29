@@ -83,7 +83,7 @@ function KeysForm({ provider, fields, saved, extra }: { provider: "razorpay" | "
             <input
               className="input font-mono"
               type={f.secret ? "password" : "text"}
-              autoComplete="off"
+              autoComplete={f.secret ? "new-password" : "off"}
               value={values[f.name] ?? ""}
               onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
               placeholder={f.secret && saved ? "Saved — leave empty to keep" : f.placeholder}

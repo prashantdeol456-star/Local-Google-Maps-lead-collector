@@ -60,7 +60,7 @@ export function SignalHireCard() {
         <input
           className="input flex-1"
           type="password"
-          autoComplete="off"
+          autoComplete="new-password"
           placeholder={s?.configured ? "Paste a new key to replace it" : "Paste your SignalHire API key"}
           value={key}
           onChange={(e) => setKey(e.target.value)}

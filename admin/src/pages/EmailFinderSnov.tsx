@@ -65,7 +65,7 @@ export function SnovCard() {
         }}
       >
         <input className="input flex-1" autoComplete="off" placeholder="Snov.io User ID" value={clientId} onChange={(e) => setClientId(e.target.value)} aria-label="Snov.io User ID" />
-        <input className="input flex-1" type="password" autoComplete="off" placeholder="Snov.io Secret" value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Snov.io Secret" />
+        <input className="input flex-1" type="password" autoComplete="new-password" placeholder="Snov.io Secret" value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Snov.io Secret" />
         <button className="btn btn-primary" disabled={save.isPending || !clientId.trim() || !secret.trim()}>
           {save.isPending ? "Checking…" : "Save and check"}
         </button>
