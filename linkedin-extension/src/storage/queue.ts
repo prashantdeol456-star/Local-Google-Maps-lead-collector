@@ -1,4 +1,5 @@
 import { normalizeLinkedInProfileUrl } from "@platform/shared";
+import type { LookupItem } from "../messages";
 import { emptyFilters, type PeopleSearchFilters } from "../sidepanel/services/searchFilters";
 
 // The user's list of profiles to go through, one click at a time. Lives in chrome.storage.local.
@@ -9,6 +10,8 @@ export interface QueueItem {
   profileUrl: string;
   name: string | null;
   status: QueueStatus;
+  /** Apollo was asked and has no (matching) details */
+  noApollo?: boolean;
 }
 
 export const MAX_QUEUE = 1000;
@@ -46,6 +49,36 @@ export function setStatus(queue: QueueItem[], profileUrl: string, status: QueueS
 export function markSaved(queue: QueueItem[], savedUrls: Iterable<string>): QueueItem[] {
   const saved = new Set([...savedUrls].map((u) => normalizeLinkedInProfileUrl(u) ?? u));
   return queue.map((q) => (saved.has(q.profileUrl) && q.status !== "saved" ? { ...q, status: "saved" } : q));
+}
+
+/** Profiles asked from Apollo per click. */
+export const MAX_LOOKUP = 200;
+/** Profiles per request (Apollo is asked one after the other). */
+export const LOOKUP_BATCH = 5;
+
+/** Links of the profiles still to do that Apollo was not asked about. */
+export function lookupLinks(queue: QueueItem[]): string[] {
+  return queue
+    .filter((q) => (q.status === "pending" || q.status === "opened") && !q.noApollo)
+    .slice(0, MAX_LOOKUP)
+    .map((q) => q.profileUrl);
+}
+
+/** The list after an answer: found ones are saved, the others stay to be opened by hand. */
+export function applyLookup(queue: QueueItem[], items: LookupItem[]): QueueItem[] {
+  const by = new Map(items.map((i) => [i.profileUrl, i.status]));
+  return queue.map((q) => {
+    const s = by.get(q.profileUrl);
+    if (s === "new" || s === "updated") return { ...q, status: "saved" };
+    if (s === "not_found" || s === "mismatch") return { ...q, noApollo: true };
+    return q;
+  });
+}
+
+/** Why the rest of the list must not be asked (no credits, key problem, balance used up), or null. */
+export function lookupStop(items: LookupItem[]): string | null {
+  const bad = items.find((i) => i.status === "blocked" || i.status === "failed") ?? items.find((i) => i.status === "not_saved");
+  return bad ? (bad.error ?? "Apollo could not answer") : null;
 }
 
 export function nextPending(queue: QueueItem[]): QueueItem | null {

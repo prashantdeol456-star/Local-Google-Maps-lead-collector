@@ -4,12 +4,16 @@ import type { ProfileLink, ProfileReading } from "../../content/parse";
 import type { BackendStatus } from "../../storage/auth";
 import {
   addToQueue,
+  applyLookup,
   BREAK_EVERY,
   clampDailyLimit,
   countTowardsTarget,
   DEFAULT_DAILY_LIMIT,
   isSecurityCheckUrl,
   localDay,
+  LOOKUP_BATCH,
+  lookupLinks,
+  lookupStop,
   MAX_DAILY_LIMIT,
   recordProfile,
   usedToday,
@@ -151,6 +155,10 @@ export function HelperPage({ backendStatus, onLogout, onRetry }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
   const [pasting, setPasting] = useState(false);
+  /** Progress of "Get details from Apollo", and the click that asks first */
+  const [lookup, setLookup] = useState<{ done: number; of: number } | null>(null);
+  const [confirmLookup, setConfirmLookup] = useState(false);
+  const stopLookup = useRef(false);
   const [pasted, setPasted] = useState("");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -310,6 +318,34 @@ export function HelperPage({ backendStatus, onLogout, onRetry }: Props) {
     const updated = setStatus(queue, draft.profileUrl, "saved");
     update({ ...state, queue: updated });
     return updated;
+  }
+
+  /** Asks Apollo (through the backend) about the profiles still to do. No profile is opened. */
+  async function getFromApollo() {
+    if (!state) return;
+    const links = lookupLinks(queue);
+    setConfirmLookup(false);
+    setMessage(null);
+    stopLookup.current = false;
+    let saved = 0;
+    let missing = 0;
+    let problem: string | null = null;
+    for (let i = 0; i < links.length && !problem && !stopLookup.current; i += LOOKUP_BATCH) {
+      setLookup({ done: i, of: links.length });
+      const res = await backendClient.apolloLookup(links.slice(i, i + LOOKUP_BATCH), state.tag.trim() || null);
+      if (!res.ok) {
+        problem = res.error;
+        break;
+      }
+      const items = res.data.items;
+      saved += items.filter((x) => x.status === "new" || x.status === "updated").length;
+      missing += items.filter((x) => x.status === "not_found" || x.status === "mismatch").length;
+      update((s) => ({ ...s, queue: applyLookup(s.queue, items) }));
+      problem = lookupStop(items);
+    }
+    setLookup(null);
+    const text = `Apollo: ${saved} saved to LinkedIn Leads, ${missing} not with Apollo (open those yourself).`;
+    setMessage(problem ? { tone: "error", text: `${text} Stopped: ${problem}` } : { tone: "ok", text: stopLookup.current ? `${text} Stopped.` : text });
   }
 
   function searchPeople() {
@@ -579,6 +615,30 @@ export function HelperPage({ backendStatus, onLogout, onRetry }: Props) {
         <button type="button" className="btn btn--primary" disabled={!next || !tab || tab.kind === "other" || !!stopReason} onClick={() => openNext()} title={stopReason ?? (next ? next.profileUrl : undefined)}>
           {next ? `Open next profile${next.name ? `: ${next.name}` : ""}` : "No profiles to do"}
         </button>
+        {lookup ? (
+          <button type="button" className="btn" onClick={() => (stopLookup.current = true)}>
+            Asking Apollo… {lookup.done} of {lookup.of} · Stop
+          </button>
+        ) : confirmLookup ? (
+          <>
+            <p className="hint">
+              Asks Apollo.io for {lookupLinks(queue).length} profiles with the Apollo key saved in your Lead Platform: at most 1 Apollo credit each, only within your credits. Their details go to LinkedIn Leads (new ones use
+              your lead credit). No profile is opened.
+            </p>
+            <div className="row">
+              <button type="button" className="btn btn--primary" onClick={() => void getFromApollo()}>
+                Yes, ask Apollo
+              </button>
+              <button type="button" className="btn" onClick={() => setConfirmLookup(false)}>
+                Cancel
+              </button>
+            </div>
+          </>
+        ) : (
+          <button type="button" className="btn" disabled={lookupLinks(queue).length === 0} onClick={() => setConfirmLookup(true)}>
+            Get details from Apollo ({lookupLinks(queue).length})
+          </button>
+        )}
         <div className="row">
           <button type="button" className="btn" disabled={!tab || tab.kind === "other" || busy === "links" || room === 0} onClick={() => addFromPage()} title={room === 0 ? "Target reached" : undefined}>
             {busy === "links" ? "Reading…" : room === 0 ? "Target reached" : "Add profiles on this page"}
@@ -612,7 +672,10 @@ export function HelperPage({ backendStatus, onLogout, onRetry }: Props) {
               <li key={q.profileUrl} className={`list__item list__item--${q.status}`}>
                 <div className="list__text">
                   <strong>{q.name ?? q.profileUrl.replace("https://www.linkedin.com/in/", "")}</strong>
-                  <span>{STATUS_LABEL[q.status]}</span>
+                  <span>
+                    {STATUS_LABEL[q.status]}
+                    {q.noApollo && q.status !== "saved" ? " · not with Apollo" : ""}
+                  </span>
                 </div>
                 {q.status !== "saved" && (
                   <button type="button" className="link" onClick={() => update({ ...state, queue: setStatus(queue, q.profileUrl, q.status === "skipped" ? "pending" : "skipped") })}>

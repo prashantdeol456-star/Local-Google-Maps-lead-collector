@@ -17,7 +17,7 @@ export const DOWNLOADABLE_EXTENSIONS = [
     folder: "extension",
     description: "Collects Google Maps, Justdial, Grotal and Sulekha listings into Google Maps Leads, Justdial Leads, Grotal Leads and Sulekha Leads, in a tab behind yours.",
   },
-  { id: "linkedin-helper", folder: "linkedin-extension", description: "Saves LinkedIn profiles you open (with the Contact info you can see) into LinkedIn Leads." },
+  { id: "linkedin-helper", folder: "linkedin-extension", description: "Saves LinkedIn profiles you open (with the Contact info you can see) into LinkedIn Leads, or gets the details of your list from Apollo without opening them." },
   {
     id: "linkedin-messenger",
     folder: "linkedin-messenger",

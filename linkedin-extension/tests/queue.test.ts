@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addToQueue, markSaved, nextPending, parsePastedLinks, roomForTarget, setStatus } from "../src/storage/queue";
+import { addToQueue, applyLookup, lookupLinks, lookupStop, markSaved, nextPending, parsePastedLinks, roomForTarget, setStatus } from "../src/storage/queue";
 import { fromDraft, toDraft } from "../src/sidepanel/pages/HelperPage";
 
 describe("profile list", () => {
@@ -114,5 +114,30 @@ describe("daily pace", () => {
     expect(clampDailyLimit(0)).toBe(80);
     expect(isSecurityCheckUrl("https://www.linkedin.com/checkpoint/challenge/abc")).toBe(true);
     expect(isSecurityCheckUrl("https://www.linkedin.com/in/someone/")).toBe(false);
+  });
+});
+
+describe("details from Apollo", () => {
+  const url = (s: string) => `https://www.linkedin.com/in/${s}`;
+
+  it("asks only for profiles to do, marks the found ones saved and leaves the rest to open by hand", () => {
+    let { queue } = addToQueue([], ["a", "b", "c", "d", "e"].map((s) => ({ profileUrl: url(s) })));
+    queue = setStatus(setStatus(queue, url("a"), "saved"), url("b"), "skipped");
+    expect(lookupLinks(queue)).toEqual([url("c"), url("d"), url("e")]);
+    queue = applyLookup(queue, [
+      { profileUrl: url("c"), status: "new" },
+      { profileUrl: url("d"), status: "not_found" },
+      { profileUrl: url("e"), status: "blocked" },
+    ]);
+    expect(queue.map((q) => q.status)).toEqual(["saved", "skipped", "saved", "pending", "pending"]);
+    // "d" is not asked again, but can still be opened.
+    expect(lookupLinks(queue)).toEqual([url("e")]);
+    expect(nextPending(queue)?.profileUrl).toBe(url("d"));
+  });
+
+  it("stops when credits, the key or the balance end", () => {
+    expect(lookupStop([{ profileUrl: url("a"), status: "new" }, { profileUrl: url("b"), status: "not_found" }])).toBeNull();
+    expect(lookupStop([{ profileUrl: url("a"), status: "new" }, { profileUrl: url("b"), status: "blocked", error: "Not enough Apollo credits" }])).toBe("Not enough Apollo credits");
+    expect(lookupStop([{ profileUrl: url("a"), status: "not_saved", error: "free leads are used up" }])).toBe("free leads are used up");
   });
 });

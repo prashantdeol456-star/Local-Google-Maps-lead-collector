@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LinkedIn Helper (Lead Platform)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Save LinkedIn profiles you open yourself, including the Contact info you can see, to your lead platform.",
   "minimum_chrome_version": "116",
   "action": { "default_title": "Open LinkedIn Helper" },

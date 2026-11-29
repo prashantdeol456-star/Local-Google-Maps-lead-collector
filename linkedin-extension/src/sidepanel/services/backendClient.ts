@@ -1,6 +1,6 @@
 import type { LinkedInLeadInput } from "@platform/shared";
 import { useCallback, useEffect, useState } from "react";
-import type { MessageResponse, PanelRequest } from "../../messages";
+import type { LookupItem, MessageResponse, PanelRequest } from "../../messages";
 import { isLocalBackend, normalizeBackendUrl, type BackendStatus } from "../../storage/auth";
 
 const STATUS_POLL_MS = 5000;
@@ -41,6 +41,8 @@ export const backendClient = {
   logout: () => send<BackendStatus>({ type: "LOGOUT" }),
 
   saveProfile: (lead: LinkedInLeadInput) => send<{ result: "new" | "updated"; lead: { id: string } }>({ type: "SAVE_PROFILE", lead }),
+
+  apolloLookup: (links: string[], tag: string | null) => send<{ items: LookupItem[]; creditsLeft: number | null }>({ type: "APOLLO_LOOKUP", links, tag }),
 
   checkSaved: (profileUrls: string[]) => send<{ saved: Record<string, string> }>({ type: "CHECK_SAVED", profileUrls }),
 };

@@ -1,6 +1,6 @@
 import type { LinkedInLeadInput } from "@platform/shared";
 import { loadAuthState } from "../storage/auth";
-import type { MessageResponse, PanelRequest } from "../messages";
+import type { LookupItem, MessageResponse, PanelRequest } from "../messages";
 import { apiRequest } from "./apiClient";
 import { checkBackend, login, logout } from "./backendSession";
 
@@ -16,10 +16,10 @@ chrome.commands.onCommand.addListener((command) => {
   if (command === "save-and-next") chrome.runtime.sendMessage({ type: "SHORTCUT_SAVE_AND_NEXT" }).catch(() => {});
 });
 
-async function authed<T>(path: string, body: unknown): Promise<MessageResponse<T>> {
+async function authed<T>(path: string, body: unknown, timeoutMs?: number): Promise<MessageResponse<T>> {
   const auth = await loadAuthState();
   if (!auth.token) return { ok: false, error: "Not logged in" };
-  const res = await apiRequest<T>({ baseUrl: auth.backendUrl, token: auth.token }, path, { method: "POST", body });
+  const res = await apiRequest<T>({ baseUrl: auth.backendUrl, token: auth.token, timeoutMs }, path, { method: "POST", body });
   return res.ok ? { ok: true, data: res.data } : { ok: false, error: res.error.message };
 }
 
@@ -37,6 +37,9 @@ async function handle(message: PanelRequest, sender: chrome.runtime.MessageSende
       return authed<{ result: "new" | "updated"; lead: { id: string } & LinkedInLeadInput }>("/api/linkedin/leads", { lead: message.lead });
     case "CHECK_SAVED":
       return authed<{ saved: Record<string, string> }>("/api/linkedin/leads/check", { profileUrls: message.profileUrls });
+    case "APOLLO_LOOKUP":
+      // Apollo is asked one profile after the other: give it time.
+      return authed<{ items: LookupItem[]; creditsLeft: number | null }>("/api/linkedin/profile-lookup", { links: message.links, tag: message.tag }, 120_000);
     default:
       return { ok: false, error: "Unknown request" };
   }
