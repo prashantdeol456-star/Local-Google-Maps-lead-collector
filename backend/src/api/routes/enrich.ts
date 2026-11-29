@@ -25,6 +25,9 @@ const ApolloSearchBody = z.object({
   organizationLocations: terms,
   domains: z.array(z.string().trim().max(253)).max(50).default([]),
   employeeRanges: z.array(z.string().regex(/^\d+,\d+$/)).max(10).default([]),
+  emailStatuses: z.array(z.enum(["verified", "likely to engage", "unverified", "unavailable"])).max(4).default([]),
+  industries: terms,
+  exactTitles: z.boolean().default(false),
   keywords: text(200),
   page: z.number().int().min(1).max(500).default(1),
 });
@@ -97,8 +100,11 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
     const b = parse(ApolloSearchBody, request.body);
     return apollo.search(b, b.page);
   });
-  app.post("/api/enrich/apollo/reveal", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request) =>
+  app.post("/api/enrich/apollo/reveal", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request) =>
     apollo.reveal(parse(z.object({ ids: z.array(z.string().max(40)).min(1).max(25) }), request.body).ids),
+  );
+  app.get("/api/enrich/apollo/export.csv", async (_request, reply) =>
+    reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", 'attachment; filename="apollo-people.csv"').header("Cache-Control", "no-store").send(await apollo.exportCsv()),
   );
   app.post("/api/enrich/apollo/to-contacts", async (request) => {
     const b = parse(z.object({ ids: z.array(z.string().max(40)).min(1).max(500), listName: z.string().trim().max(100).nullish() }), request.body);

@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { EmptyState, ErrorBox, Spinner, StatCard } from "../components/ui";
-import { api } from "../lib/api";
-import { formatDate } from "../lib/format";
+import { api, withViewOwner } from "../lib/api";
+import { formatDate, formatNumber } from "../lib/format";
 
 // Email finder → Apollo people search: find decision-makers by job title, seniority, location and
 // company with your own Apollo.io key (free), then get the work emails of the ones you pick
@@ -26,6 +26,10 @@ interface Revealed {
   linkedinUrl: string | null;
   city: string | null;
   country: string | null;
+  state?: string | null;
+  industry?: string | null;
+  employees?: number | null;
+  companyPhone?: string | null;
 }
 
 interface Person {
@@ -36,6 +40,7 @@ interface Person {
   company: string | null;
   domain: string | null;
   hasEmail: boolean;
+  hasCompanyPhone: boolean;
   /** null: not asked yet; false: Apollo had no details */
   revealed: Revealed | false | null;
 }
@@ -66,6 +71,25 @@ const SIZES: [string, string][] = [
   ["201,1000", "201–1,000"],
   ["1001,100000", "1,000+"],
 ];
+
+const EMAIL_STATUS: [string, string][] = [
+  ["verified", "Verified"],
+  ["likely to engage", "Likely to engage"],
+  ["unverified", "Unverified"],
+];
+/** Apollo's own industry names (they must match exactly). */
+const INDUSTRIES = [
+  "accounting", "apparel & fashion", "architecture & planning", "automotive", "banking", "building materials", "chemicals", "computer hardware", "computer software", "construction",
+  "consumer electronics", "consumer goods", "cosmetics", "design", "e-learning", "education management", "electrical/electronic manufacturing", "events services", "facilities services",
+  "financial services", "food & beverages", "furniture", "health, wellness & fitness", "higher education", "hospital & health care", "hospitality", "human resources", "import & export",
+  "information technology & services", "insurance", "internet", "law practice", "leisure, travel & tourism", "logistics & supply chain", "luxury goods & jewelry", "machinery",
+  "management consulting", "marketing & advertising", "mechanical or industrial engineering", "media production", "medical practice", "oil & energy", "outsourcing/offshoring",
+  "packaging & containers", "pharmaceuticals", "plastics", "printing", "professional training & coaching", "real estate", "renewables & environment", "restaurants", "retail",
+  "staffing & recruiting", "telecommunications", "textiles", "transportation/trucking/railroad", "wholesale",
+];
+/** People asked for at once: sent in batches of 25. */
+const MAX_PICK = 200;
+const BATCH = 25;
 
 const lines = (s: string) =>
   s
@@ -129,6 +153,10 @@ export function EmailFinderApollo() {
   const [domains, setDomains] = useState("");
   const [keywords, setKeywords] = useState("");
   const [size, setSize] = useState("");
+  const [emailStatuses, setEmailStatuses] = useState<string[]>([]);
+  const [industries, setIndustries] = useState<string[]>([]);
+  const [exactTitles, setExactTitles] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [listName, setListName] = useState("");
   const [got, setGot] = useState<Record<string, Revealed | false>>({});
@@ -142,20 +170,33 @@ export function EmailFinderApollo() {
           [placeOf === "company" ? "organizationLocations" : "personLocations"]: lines(place),
           domains: lines(domains.replace(/[,\s]+/g, ";")),
           employeeRanges: size ? [size] : [],
+          emailStatuses,
+          industries,
+          exactTitles,
           keywords: keywords.trim() || null,
           page,
         },
       }),
-    onSuccess: () => setPicked(new Set()),
   });
   const reveal = useMutation({
-    mutationFn: (ids: string[]) => api<{ items: { id: string; status: string; person: Revealed | null; error?: string }[]; creditsLeft: number | null }>("/enrich/apollo/reveal", { method: "POST", body: { ids } }),
-    onSuccess: (r) => {
-      // Show the emails in the list at once, and the credits left.
-      const next = { ...got };
-      for (const it of r.items) if (it.status === "found" || it.status === "cached" || it.status === "not_found") next[it.id] = it.person ?? false;
-      setGot(next);
-      setPicked(new Set());
+    mutationFn: async (ids: string[]) => {
+      type Item = { id: string; status: string; person: Revealed | null; error?: string };
+      const items: Item[] = [];
+      for (let i = 0; i < ids.length; i += BATCH) {
+        setProgress({ done: i, of: ids.length });
+        const r = await api<{ items: Item[] }>("/enrich/apollo/reveal", { method: "POST", body: { ids: ids.slice(i, i + BATCH) } });
+        items.push(...r.items);
+        // Show the details in the list at once.
+        const ok = r.items.filter((it) => it.status === "found" || it.status === "cached" || it.status === "not_found");
+        setGot((g) => ({ ...g, ...Object.fromEntries(ok.map((it) => [it.id, it.person ?? false])) }));
+        setPicked((p) => new Set([...p].filter((id) => !ok.some((it) => it.id === id))));
+        // Credits or the key stopped it: the rest would fail the same way.
+        if (r.items.some((it) => it.status === "blocked" || it.status === "failed")) break;
+      }
+      return { items, asked: ids.length };
+    },
+    onSettled: () => {
+      setProgress(null);
       void client.invalidateQueries({ queryKey: ["apollo"] });
     },
   });
@@ -164,7 +205,8 @@ export function EmailFinderApollo() {
   });
   const s = status.data;
   const data = search.data && { ...search.data, people: search.data.people.map((p) => (p.id in got ? { ...p, revealed: got[p.id]! } : p)) };
-  const revealedIds = (data?.people ?? []).filter((p) => p.revealed).map((p) => p.id);
+  // On this page, and fetched on the other pages of this search.
+  const revealedIds = [...new Set([...(data?.people ?? []).filter((p) => p.revealed).map((p) => p.id), ...Object.keys(got).filter((id) => got[id])])];
   const blocked = reveal.data?.items.filter((i) => i.status === "blocked" || i.status === "failed") ?? [];
 
   if (status.isPending) return <Spinner />;
@@ -194,6 +236,9 @@ export function EmailFinderApollo() {
           className="card space-y-3 p-4"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
+            // A new search starts a new selection; the other pages of the same search keep it.
+            setPicked(new Set());
+            setGot({});
             search.mutate(1);
           }}
         >
@@ -238,6 +283,34 @@ export function EmailFinderApollo() {
               ))}
             </select>
           </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span className="text-slate-500">Email status:</span>
+            {EMAIL_STATUS.map(([v, label]) => (
+              <label key={v} className="flex items-center gap-1">
+                <input type="checkbox" checked={emailStatuses.includes(v)} onChange={(e) => setEmailStatuses(e.target.checked ? [...emailStatuses, v] : emailStatuses.filter((x) => x !== v))} />
+                {label}
+              </label>
+            ))}
+            <label className="flex items-center gap-1" title="Off: Apollo also shows similar titles">
+              <input type="checkbox" checked={exactTitles} onChange={(e) => setExactTitles(e.target.checked)} />
+              Only these job titles
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <select className="input w-auto" aria-label="Add industry" value="" onChange={(e) => e.target.value && setIndustries([...industries, e.target.value])}>
+              <option value="">+ Industry</option>
+              {INDUSTRIES.filter((x) => !industries.includes(x)).map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+            {industries.map((x) => (
+              <button key={x} type="button" className="btn px-2 py-1 text-xs" aria-label={`Remove ${x}`} onClick={() => setIndustries(industries.filter((y) => y !== x))}>
+                {x} ✕
+              </button>
+            ))}
+          </div>
           <button className="btn btn-primary" disabled={search.isPending}>
             {search.isPending ? "Searching…" : "Search Apollo (free)"}
           </button>
@@ -250,11 +323,13 @@ export function EmailFinderApollo() {
             <h2 className="mr-auto font-semibold">
               {data.total.toLocaleString("en-IN")} people · page {data.page} of {Math.max(1, data.pages)}
             </h2>
-            <button className="btn btn-primary" disabled={reveal.isPending || picked.size === 0} onClick={() => reveal.mutate([...picked])}>
-              {reveal.isPending ? "Getting emails…" : `Get emails for ${picked.size} selected (up to ${picked.size} credits)`}
+            <button className="btn btn-primary" disabled={reveal.isPending || picked.size === 0 || picked.size > MAX_PICK} onClick={() => reveal.mutate([...picked])}>
+              {reveal.isPending ? `Getting details… ${progress ? `${progress.done} of ${progress.of}` : ""}` : `Get details of ${picked.size} selected (up to ${picked.size} credits)`}
             </button>
           </div>
           {reveal.error && <ErrorBox error={reveal.error} />}
+          {picked.size > MAX_PICK && <p className="px-4 pt-3 text-sm text-amber-700 dark:text-amber-300">At most {MAX_PICK} people at a time.</p>}
+          {reveal.data && reveal.data.asked > reveal.data.items.length && <p className="px-4 pt-3 text-sm text-amber-700 dark:text-amber-300">{reveal.data.asked - reveal.data.items.length} people were not asked.</p>}
           {blocked.length > 0 && <p className="px-4 pt-3 text-sm text-amber-700 dark:text-amber-300">{blocked[0]!.error ?? "Some emails could not be fetched."}</p>}
           {data.people.length === 0 ? (
             <EmptyState title="Nobody found">Try fewer or broader filters (e.g. only a job title and a country).</EmptyState>
@@ -267,8 +342,15 @@ export function EmailFinderApollo() {
                       <input
                         type="checkbox"
                         aria-label="Select all not yet revealed"
-                        checked={picked.size > 0 && data.people.filter((p) => p.revealed === null).every((p) => picked.has(p.id))}
-                        onChange={(e) => setPicked(new Set(e.target.checked ? data.people.filter((p) => p.revealed === null).map((p) => p.id) : []))}
+                        checked={data.people.some((p) => picked.has(p.id)) && data.people.filter((p) => p.revealed === null).every((p) => picked.has(p.id))}
+                        onChange={(e) => {
+                          const next = new Set(picked);
+                          for (const p of data.people) {
+                            if (e.target.checked && p.revealed === null) next.add(p.id);
+                            else next.delete(p.id);
+                          }
+                          setPicked(next);
+                        }}
                       />
                     </th>
                     <th className="px-4 py-2">Person</th>
@@ -304,12 +386,18 @@ export function EmailFinderApollo() {
                               LinkedIn
                             </a>
                           )}
-                          {r && (r.city || r.country) && <span className="block text-xs text-slate-500">{[r.city, r.country].filter(Boolean).join(", ")}</span>}
+                          {r && (r.city || r.country) && <span className="block text-xs text-slate-500">{[r.city, r.state, r.country].filter(Boolean).join(", ")}</span>}
                         </td>
                         <td className="px-4 py-2">{r?.title ?? p.title ?? "—"}</td>
                         <td className="px-4 py-2">
                           {p.company ?? "—"}
                           {p.domain && <span className="block text-xs text-slate-500">{p.domain}</span>}
+                          {r && (r.industry || r.employees) && <span className="block text-xs text-slate-500">{[r.industry, r.employees ? `${formatNumber(r.employees)} employees` : null].filter(Boolean).join(" · ")}</span>}
+                          {r?.companyPhone ? (
+                            <span className="block text-xs">☎ {r.companyPhone} (office)</span>
+                          ) : (
+                            !r && p.hasCompanyPhone && <span className="block text-xs text-slate-500">office phone available</span>
+                          )}
                         </td>
                         <td className="px-4 py-2">
                           {r?.email ? (
@@ -341,6 +429,9 @@ export function EmailFinderApollo() {
             <button className="btn" disabled={toContacts.isPending || revealedIds.length === 0} onClick={() => toContacts.mutate(revealedIds)}>
               Add {revealedIds.length} revealed to Contacts
             </button>
+            <a className="btn" href={withViewOwner("/api/enrich/apollo/export.csv")} download title="Everyone whose details you got from Apollo">
+              ⬇ Export CSV
+            </a>
           </div>
           {toContacts.data && <p className="px-4 pb-4 text-sm text-green-700 dark:text-green-400">{toContacts.data.sent} people sent to Contacts.</p>}
           {toContacts.error && <ErrorBox error={toContacts.error} />}

@@ -92,6 +92,8 @@ export class ProfileLookupService {
             emails: person.email ? [person.email] : [],
             websites: person.domain ? [{ url: person.domain, label: "Company" }] : [],
             experience: (person.experience ?? []).map((e) => ({ ...e, employmentType: null, location: null })),
+            // The office number is the company's, so it is a note and not one of the person's phones.
+            notes: person.companyPhone ? `Company phone (Apollo): ${person.companyPhone}` : null,
             tag,
           },
           "apollo",

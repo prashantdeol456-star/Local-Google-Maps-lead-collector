@@ -43,7 +43,7 @@ const fakeApollo = (async (input: string | URL | Request, init?: RequestInit) =>
     }
     if (id === "p1aaaaaaaa") {
       credits = { ...credits, consumed: credits.consumed + 1, left_over: credits.left_over - 1 };
-      return json({ person: { id, name: "Asha Verma", first_name: "Asha", last_name: "Verma", title: "HR Manager", email: "Asha.Verma@acme.example.in", email_status: "verified", linkedin_url: "http://www.linkedin.com/in/asha-verma", city: "Noida", country: "India", match_confidence: "high", organization: { name: "Acme Infotech", primary_domain: "acme.example.in" } } });
+      return json({ person: { id, name: "Asha Verma", first_name: "Asha", last_name: "Verma", title: "HR Manager", email: "Asha.Verma@acme.example.in", email_status: "verified", linkedin_url: "http://www.linkedin.com/in/asha-verma", city: "Noida", country: "India", match_confidence: "high", phone_numbers: [{ raw_number: "+91 99999 00000" }], organization: { name: "Acme Infotech", primary_domain: "acme.example.in", industry: "information technology & services", estimated_num_employees: 850, phone: "+91 120 400 0000" } } });
     }
     return json({ person: null });
   }
@@ -91,7 +91,14 @@ describe("Apollo people search", () => {
     expect(search.key).toBe("GOODKEY123456789abcd");
     expect(search.url.searchParams.getAll("person_titles[]")).toEqual(["HR Manager"]);
     expect(search.url.searchParams.getAll("organization_locations[]")).toEqual(["Noida, India"]);
-    expect(search.url.searchParams.get("per_page")).toBe("25");
+    expect(search.url.searchParams.get("per_page")).toBe("100");
+    expect(search.url.searchParams.has("include_similar_titles")).toBe(false);
+    await req("POST", "/api/enrich/apollo/search", { titles: ["HR Manager"], exactTitles: true, emailStatuses: ["verified"], industries: ["information technology & services"] });
+    const filtered = calls.filter((c) => c.url.pathname.endsWith("/mixed_people/api_search")).at(-1)!.url.searchParams;
+    expect(filtered.getAll("contact_email_status[]")).toEqual(["verified"]);
+    expect(filtered.getAll("organization_industries[]")).toEqual(["information technology & services"]);
+    expect(filtered.get("include_similar_titles")).toBe("false");
+    expect((await req("POST", "/api/enrich/apollo/search", { emailStatuses: ["anything"] })).statusCode).toBe(400);
 
     const revealed = await req("POST", "/api/enrich/apollo/reveal", { ids: ["p1aaaaaaaa", "p2bbbbbbbb"] });
     expect(revealed.json()).toMatchObject({
@@ -104,6 +111,15 @@ describe("Apollo people search", () => {
     const match = calls.find((c) => c.url.pathname.endsWith("/people/match"))!;
     expect(match.url.searchParams.get("reveal_phone_number")).toBe("false");
     expect(match.url.searchParams.get("reveal_personal_emails")).toBe("false");
+
+    // Company details come with it; the person's own number is never kept.
+    expect(revealed.json().items[0].person).toMatchObject({ industry: "information technology & services", employees: 850, companyPhone: "+91 120 400 0000" });
+    expect(revealed.body).not.toContain("99999");
+    const csv = await req("GET", "/api/enrich/apollo/export.csv");
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.body).toContain("Asha Verma");
+    expect(csv.body).toContain("850");
+    expect(csv.body.trim().split("\n")).toHaveLength(2);
 
     // Again: from the ledger, no new request and no credit.
     const before = calls.length;
@@ -129,6 +145,7 @@ describe("Apollo people search", () => {
     const res = (await req("POST", "/api/enrich/apollo/reveal", { ids: ["p1aaaaaaaa"] })).json();
     expect(res.items[0]).toMatchObject({ status: "blocked" });
     expect(calls.filter((c) => c.url.pathname.endsWith("/people/match")).length).toBe(before);
+    expect((await req("GET", "/api/enrich/apollo/export.csv")).body).not.toContain("Asha");
     // B's search does not show A's revealed people.
     expect((await req("POST", "/api/enrich/apollo/search", { titles: ["HR"] })).json().people[0].revealed).toBeNull();
   });
@@ -168,6 +185,10 @@ describe("LinkedIn Leads: details by profile link", () => {
     const again = (await req("POST", "/api/linkedin/profile-lookup", { links })).json().items;
     expect(again.filter((i: { cached: boolean }) => i.cached)).toHaveLength(4);
     expect(matches() - before).toBe(4);
+    // LinkedIn Helper asks with its token.
+    const token = (await t.app.inject({ method: "POST", url: "/api/auth/token", payload: { email: "ap_c", password: "ap_c-password-1" } })).json().token;
+    const viaHelper = await t.app.inject({ method: "POST", url: "/api/linkedin/profile-lookup", headers: { authorization: `Bearer ${token}` }, payload: { links: ["https://www.linkedin.com/in/ravi-kumar"], tag: null } });
+    expect(viaHelper.json().items[0], viaHelper.body).toMatchObject({ status: "updated", cached: true });
     // Someone already paid for in people search is free by link too.
     await req("POST", "/api/enrich/apollo/reveal", { ids: ["p1aaaaaaaa"] });
     const paid = matches();

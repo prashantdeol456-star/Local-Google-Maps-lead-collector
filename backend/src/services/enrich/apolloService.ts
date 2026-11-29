@@ -14,12 +14,13 @@
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import { ownerScope } from "../../database/ownerScope.js";
 import { Errors } from "../../utils/errors.js";
+import { csvRow, UTF8_BOM } from "../export/csv.js";
 import type { SecretBox } from "../../utils/secretBox.js";
 import { normalizeLinkedInProfileUrl } from "@platform/shared";
 import { ApolloError, type ApolloClient, type ApolloCredits, type ApolloFilters, type RevealedPerson } from "./apollo.js";
 import { CACHE_DAYS, SAFETY_MARGIN } from "./enrichmentService.js";
 
-export const PER_PAGE = 25;
+export const PER_PAGE = 100;
 export const MAX_REVEAL = 25;
 const MAX_PAGE = 500;
 const DAY = 24 * 60 * 60 * 1000;
@@ -169,8 +170,8 @@ export class ApolloService {
 
   async search(filters: ApolloFilters, page: number) {
     const has = (a?: string[]) => (a ?? []).some((v) => v.trim());
-    if (!has(filters.titles) && !has(filters.seniorities) && !has(filters.personLocations) && !has(filters.organizationLocations) && !has(filters.domains) && !filters.keywords?.trim()) {
-      throw Errors.badRequest("Add at least one filter: job title, location, company website or keywords");
+    if (!has(filters.titles) && !has(filters.seniorities) && !has(filters.personLocations) && !has(filters.organizationLocations) && !has(filters.domains) && !has(filters.industries) && !filters.keywords?.trim()) {
+      throw Errors.badRequest("Add at least one filter: job title, location, industry, company website or keywords");
     }
     const p = Math.min(Math.max(1, page), MAX_PAGE);
     const acc = await this.account();
@@ -304,6 +305,20 @@ export class ApolloService {
       out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       return { items: out, creditsLeft: Math.max(0, credits.left - used) };
     });
+  }
+
+  /** Everyone whose details this user got from Apollo (search and LinkedIn links), newest first. */
+  async exportCsv(): Promise<string> {
+    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, status: "done", ownerId: ownerKey() }, orderBy: { createdAt: "desc" }, take: 20_000 });
+    let out = UTF8_BOM + csvRow(["Name", "Job title", "Company", "Work email", "Email status", "Company phone", "Industry", "Employees", "Company website", "City", "State", "Country", "LinkedIn", "Fetched"]);
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const p = JSON.parse(r.result ?? "null") as RevealedPerson | null;
+      if (!p || seen.has(p.id)) continue;
+      seen.add(p.id);
+      out += csvRow([p.name, p.title, p.company, p.email, p.emailStatus, p.companyPhone ?? null, p.industry ?? null, p.employees ?? null, p.domain, p.city, p.state ?? null, p.country, p.linkedinUrl, r.createdAt.toISOString().slice(0, 10)]);
+    }
+    return out;
   }
 
   /** Revealed people (with a name) into Contacts. */

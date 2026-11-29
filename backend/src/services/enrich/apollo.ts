@@ -38,6 +38,12 @@ export interface ApolloFilters {
   domains?: string[];
   keywords?: string | null;
   employeeRanges?: string[];
+  /** verified | likely to engage | unverified | unavailable */
+  emailStatuses?: string[];
+  /** Apollo's exact (lowercase) industry names */
+  industries?: string[];
+  /** Only these job titles, not similar ones */
+  exactTitles?: boolean;
 }
 
 export interface ApolloPerson {
@@ -50,6 +56,8 @@ export interface ApolloPerson {
   domain: string | null;
   hasEmail: boolean;
   hasLocation: boolean;
+  /** Apollo knows an office phone of the company (shown after the details are fetched) */
+  hasCompanyPhone: boolean;
 }
 
 export interface RevealedPerson {
@@ -68,6 +76,10 @@ export interface RevealedPerson {
   headline?: string | null;
   state?: string | null;
   experience?: { title: string; company: string | null; dates: string | null }[];
+  /** The company's industry, size and office phone (never the person's own number) */
+  industry?: string | null;
+  employees?: number | null;
+  companyPhone?: string | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -88,6 +100,12 @@ function experienceOf(v: unknown): NonNullable<RevealedPerson["experience"]> {
     .map((e) => ({ title: str(e?.title) ?? "", company: str(e?.organization_name), dates: datesOf(e?.start_date, e?.end_date, e?.current) }))
     .filter((e) => e.title)
     .slice(0, 15);
+}
+
+/** The company's office phone: "phone", or primary_phone {number}. */
+function officePhone(o: Record<string, unknown> | undefined): string | null {
+  const p = str(o?.phone) ?? str((o?.primary_phone as Record<string, unknown> | undefined)?.number);
+  return p && p.replace(/\D/g, "").length >= 6 && p.length <= 40 ? p : null;
 }
 
 const domainOf = (o: Record<string, unknown> | undefined) => str(o?.primary_domain) ?? (str(o?.website_url)?.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, "") || null);
@@ -131,6 +149,9 @@ export class ApolloClient {
     list("organization_locations", f.organizationLocations);
     list("q_organization_domains_list", f.domains);
     list("organization_num_employees_ranges", f.employeeRanges);
+    list("contact_email_status", f.emailStatuses);
+    list("organization_industries", f.industries);
+    if (f.exactTitles && f.titles?.some((v) => v.trim())) params.push(["include_similar_titles", "false"]);
     if (f.keywords?.trim()) params.push(["q_keywords", f.keywords.trim()]);
     params.push(["page", String(page)], ["per_page", String(perPage)]);
     const body = await this.post<{ total_entries?: number; people?: Record<string, unknown>[] }>(key, "mixed_people/api_search", params);
@@ -149,6 +170,7 @@ export class ApolloClient {
           domain: domainOf(org),
           hasEmail: p.has_email === true,
           hasLocation: p.has_city === true || p.has_country === true,
+          hasCompanyPhone: org?.has_phone === true,
         };
       })
       .filter((p): p is ApolloPerson => !!p);
@@ -191,6 +213,9 @@ export class ApolloClient {
       headline: str(p.headline),
       state: str(p.state),
       experience: experienceOf(p.employment_history),
+      industry: str(org?.industry) ?? (Array.isArray(org?.industries) ? str(org.industries[0]) : null),
+      employees: typeof org?.estimated_num_employees === "number" ? org.estimated_num_employees : null,
+      companyPhone: officePhone(org),
     };
   }
 }

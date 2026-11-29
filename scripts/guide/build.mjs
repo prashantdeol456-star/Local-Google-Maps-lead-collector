@@ -378,9 +378,9 @@ const APOLLO_DEMO = {
   pages: 74,
   pageSize: 25,
   people: [
-    { id: "d1", firstName: "Neha", lastName: "Ag***l", title: "HR Manager", company: "Brightpath Infotech", domain: "brightpath.example.in", hasEmail: true, revealed: { name: "Neha Agarwal", title: "HR Manager", company: "Brightpath Infotech", email: "neha.agarwal@brightpath.example.in", emailStatus: "verified", linkedinUrl: "https://www.linkedin.com/in/example-neha", city: "Noida", country: "India" } },
-    { id: "d2", firstName: "Arjun", lastName: "Me***a", title: "Head of Talent Acquisition", company: "Corelink Systems", domain: "corelink.example.in", hasEmail: true, revealed: { name: "Arjun Mehra", title: "Head of Talent Acquisition", company: "Corelink Systems", email: "arjun@corelink.example.in", emailStatus: "verified", linkedinUrl: null, city: "Noida", country: "India" } },
-    { id: "d3", firstName: "Pooja", lastName: "Si***h", title: "HR Manager", company: "Nimbus Retail", domain: "nimbusretail.example.in", hasEmail: true, revealed: null },
+    { id: "d1", firstName: "Neha", lastName: "Ag***l", title: "HR Manager", company: "Brightpath Infotech", domain: "brightpath.example.in", hasEmail: true, revealed: { name: "Neha Agarwal", title: "HR Manager", company: "Brightpath Infotech", email: "neha.agarwal@brightpath.example.in", emailStatus: "verified", linkedinUrl: "https://www.linkedin.com/in/example-neha", city: "Noida", country: "India", industry: "information technology & services", employees: 240, companyPhone: "+91 120 400 0000" } },
+    { id: "d2", firstName: "Arjun", lastName: "Me***a", title: "Head of Talent Acquisition", company: "Corelink Systems", domain: "corelink.example.in", hasEmail: true, revealed: { name: "Arjun Mehra", title: "Head of Talent Acquisition", company: "Corelink Systems", email: "arjun@corelink.example.in", emailStatus: "verified", linkedinUrl: null, city: "Noida", country: "India", industry: "staffing & recruiting", employees: 65, companyPhone: null } },
+    { id: "d3", firstName: "Pooja", lastName: "Si***h", title: "HR Manager", company: "Nimbus Retail", domain: "nimbusretail.example.in", hasEmail: true, hasCompanyPhone: true, revealed: null },
     { id: "d4", firstName: "Vikas", lastName: "Ya***v", title: "Senior HR Manager", company: "Greenleaf Foods", domain: "greenleaf.example.in", hasEmail: true, revealed: null },
     { id: "d5", firstName: "Simran", lastName: "Ka***r", title: "HR Business Partner", company: "Orbit Logistics", domain: null, hasEmail: false, revealed: null },
   ],
