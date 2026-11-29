@@ -466,6 +466,8 @@ async function openBackgroundSearch(query: string): Promise<{ tabId: number; pag
 
 async function startNewJob(settings: CollectorSettings): Promise<MessageResponse<unknown>> {
   if (isDirectorySource(settings.source)) return startJustdialJob(settings);
+  // A source this background does not know (the panel is newer): never fall back to Google Maps.
+  if (settings.source && settings.source !== "google_maps") return { ok: false, error: "The extension was updated: reload it on chrome://extensions, then start again" };
   const keywords = parseKeywords(settings.keyword);
   const current = await loadCollectorState();
   let tabId = await getActiveTabId();

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { defaultCollectorSettings, validateCollectorSettings } from "@platform/shared";
 import { describe, expect, it } from "vitest";
+import { staleVersion } from "../src/sidepanel/components/ReloadNeeded";
 import { addSuListings, composeSulekhaLead, landedOnPage, type SuStoredList } from "../src/background/sulekhaRunner";
 import {
   chooseCategory,
@@ -221,5 +222,12 @@ describe("Sulekha settings", () => {
     expect(validateCollectorSettings(base).location).toMatch(/city/);
     expect(validateCollectorSettings({ ...base, location: "Ghaziabad" }).location).toBeUndefined();
     expect(validateCollectorSettings({ ...base, keyword: "https://www.sulekha.com/student-visa-consultants/ghaziabad" }).location).toBeUndefined();
+  });
+});
+
+describe("after an update without reloading the extension", () => {
+  it("notices that Chrome still runs the old version", () => {
+    expect(staleVersion("0.3.7", "0.5.1")).toBe("0.3.7");
+    expect(staleVersion("0.5.1", "0.5.1")).toBeNull();
   });
 });

@@ -1,8 +1,14 @@
 import { CollectorPage } from "./pages/CollectorPage";
+import { ReloadNeeded, staleVersion } from "./components/ReloadNeeded";
 import { LoginPage } from "./pages/LoginPage";
 import { backendClient, useBackendStatus } from "./services/backendClient";
 
 export function App() {
+  const stale = staleVersion();
+  return stale ? <ReloadNeeded loaded={stale} /> : <Panel />;
+}
+
+function Panel() {
   const { status, setStatus, refresh } = useBackendStatus();
 
   if (!status) return <div className="loading">Loading…</div>;
