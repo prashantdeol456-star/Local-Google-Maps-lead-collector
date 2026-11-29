@@ -229,6 +229,12 @@ export function EmailFinderApollo() {
       <ProviderKeyCard name="prospeo" label="Prospeo">
         Job, company and verified work email behind a LinkedIn profile link (LinkedIn Leads → Get by profile link). In Prospeo open API, create a key and paste it here. 1 credit when a person is found; mobiles are never asked for.
       </ProviderKeyCard>
+      <ProviderKeyCard name="getprospect" label="GetProspect">
+        Job, company and verified work email behind a LinkedIn profile link, and the last email finder for a name plus website (after Hunter, Snov.io and Skrapp). In GetProspect open Settings → API, copy the key and paste it here. 1 credit per email found; mobiles are never asked for.
+      </ProviderKeyCard>
+      <ProviderKeyCard name="lusha" label="Lusha">
+        Job, company and work email behind a LinkedIn profile link. In Lusha open API, press “Copy API key” and paste it here. Lusha charges 1 credit for finding the person and 1 for the email; phones are never revealed and private emails are not kept.
+      </ProviderKeyCard>
       {s.configured && (
         <div className="flex justify-end">
           <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate()}>

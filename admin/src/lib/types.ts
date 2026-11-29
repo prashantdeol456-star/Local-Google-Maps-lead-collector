@@ -346,7 +346,7 @@ export interface LinkedInLead {
   connectedSince: string | null;
   notes: string | null;
   tag: string | null;
-  source: "extension" | "csv" | "admin" | "apollo" | "signalhire" | "prospeo";
+  source: "extension" | "csv" | "admin" | "apollo" | "signalhire" | "prospeo" | "getprospect" | "lusha";
   hasEmail: boolean;
   hasPhone: boolean;
   createdAt: string;

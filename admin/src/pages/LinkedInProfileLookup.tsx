@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ErrorBox, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { formatNumber, safeHref } from "../lib/format";
@@ -8,10 +8,11 @@ import { useProviderStatus } from "./EmailFinderProvider";
 import { useSignalHireStatus } from "./EmailFinderSignalHire";
 
 // LinkedIn Leads → "Get by profile link": paste LinkedIn profile links (or a sheet with them) and get
-// name, job title, company, work email and work phone from Apollo.io, SignalHire and/or Prospeo with
-// your own keys. LinkedIn is not opened.
+// name, job title, company, work email and work phone from Apollo.io, SignalHire, Prospeo, GetProspect and
+// Lusha with your own keys. LinkedIn is not opened.
 
-const PROVIDER = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo" };
+const PROVIDER = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo", getprospect: "GetProspect", lusha: "Lusha" };
+const ORDER = Object.keys(PROVIDER) as Provider[];
 type Provider = keyof typeof PROVIDER;
 
 interface Outcome {
@@ -33,8 +34,8 @@ interface ApolloStatus {
 
 type Source = "all" | Provider;
 
-/** Prospeo answers about 20 profiles a minute, so a request stays short. */
-const batchOf = (source: Source, prospeo: boolean) => (source === "prospeo" || (source === "all" && prospeo) ? 10 : 25);
+/** Prospeo answers about 20 profiles a minute and GetProspect can search a minute for one, so a request stays short. */
+const batchOf = (asked: Provider[]) => (asked.includes("getprospect") ? 3 : asked.includes("prospeo") ? 10 : 25);
 const MAX_LINKS = 500;
 const LABEL: Record<Outcome["status"], string> = {
   new: "Saved",
@@ -74,6 +75,8 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
   const status = useQuery({ queryKey: ["apollo"], queryFn: () => api<ApolloStatus>("/enrich/apollo/status") });
   const signalhire = useSignalHireStatus();
   const prospeo = useProviderStatus("prospeo");
+  const getprospect = useProviderStatus("getprospect");
+  const lusha = useProviderStatus("lusha");
   const links = linksOf(text);
 
   const sheet = useMutation({
@@ -87,27 +90,30 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
   const sh = signalhire.data;
   const apolloReady = !!s?.configured && s.status !== "disabled";
   const signalhireReady = !!sh?.configured && sh.status !== "disabled";
-  const pr = prospeo.data;
-  const prospeoReady = !!pr?.configured && pr.status !== "disabled";
+  const others = { prospeo: prospeo.data, getprospect: getprospect.data, lusha: lusha.data };
+  const OTHERS = ["prospeo", "getprospect", "lusha"] as const;
+  const isReady = (p: (typeof OTHERS)[number]) => !!others[p]?.configured && others[p]?.status !== "disabled";
+  const off = OTHERS.find((p) => others[p]?.configured && !isReady(p));
   // Only what has a working key, in the order they are asked.
-  const usable = (["apollo", "signalhire", "prospeo"] as const).filter((p) => ({ apollo: apolloReady, signalhire: signalhireReady, prospeo: prospeoReady })[p]);
+  const usable = ORDER.filter((p) => (p === "apollo" ? apolloReady : p === "signalhire" ? signalhireReady : isReady(p)));
   const ready = usable.length > 0;
   const [choice, setChoice] = useState<Source>("all");
   const source: Source = usable.length > 1 ? (choice === "all" || usable.includes(choice) ? choice : "all") : (usable[0] ?? "apollo");
   const names = usable.map((p) => PROVIDER[p]);
-  const perProfile = source === "all" ? `1 ${names[0]} credit, and 1 credit of ${names.slice(1).join(" and ")} only while there is no email` : `1 ${PROVIDER[source]} credit`;
+  const cost = (p: Provider) => `${p === "lusha" ? 2 : 1} ${PROVIDER[p]}`;
+  const perProfile = source === "all" ? `${usable.map(cost).join(", ")} credit(s), each next one only while there is no email,` : `${cost(source)} credit(s)`;
   const run = useMutation({
     mutationFn: async (all: string[]) => {
       setItems([]);
       setAsked(all.length);
       let done: Outcome[] = [];
-      const size = batchOf(source, prospeoReady);
+      const size = batchOf(source === "all" ? usable : [source]);
       for (let i = 0; i < all.length; i += size) {
         const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + size), tag: tag.trim() || null, source } });
         done = [...done, ...r.items];
         setItems(done);
         // Credits or the key stopped the batch: the rest would fail the same way.
-        if (r.items.some((x) => x.status === "blocked" || x.status === "failed")) break;
+        if (r.items.some((x) => x.status === "blocked") || r.items.every((x) => x.status === "failed")) break;
       }
     },
     onSettled: () => {
@@ -124,16 +130,16 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
       <div>
         <h2 className="font-medium">Get details by LinkedIn profile link</h2>
         <p className="text-sm text-slate-500">
-          Name, job title, company, location and work email (with SignalHire also the work phone) come from Apollo.io, SignalHire and Prospeo with your own keys: at most 1 credit per profile and provider, nothing when it does
+          Name, job title, company, location and work email (with SignalHire also the work phone) come from Apollo.io, SignalHire, Prospeo, GetProspect and Lusha with your own keys: at most 1 credit per profile and provider (Lusha 2), nothing when it does
           not have the person. LinkedIn is not opened.
           Profiles you already have keep what you read on LinkedIn; only empty fields are filled.
         </p>
       </div>
-      {(status.isPending || signalhire.isPending || prospeo.isPending) && <Spinner />}
+      {(status.isPending || signalhire.isPending || prospeo.isPending || getprospect.isPending || lusha.isPending) && <Spinner />}
       {status.error && <ErrorBox error={status.error} />}
-      {s && sh && pr && !ready && (
+      {s && sh && !prospeo.isPending && !getprospect.isPending && !lusha.isPending && !ready && (
         <p className="text-sm text-amber-700 dark:text-amber-300">
-          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : sh.configured ? `Your SignalHire key is switched off: ${sh.statusReason ?? ""} ` : pr.configured ? `Your Prospeo key is switched off: ${pr.statusReason ?? ""} ` : "Add your Apollo, SignalHire or Prospeo API key first: "}
+          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : sh.configured ? `Your SignalHire key is switched off: ${sh.statusReason ?? ""} ` : off ? `Your ${PROVIDER[off]} key is switched off: ${others[off]?.statusReason ?? ""} ` : "Add your Apollo, SignalHire, Prospeo, GetProspect or Lusha API key first: "}
           <Link className="text-brand-600 underline" to="/email-finder?tab=apollo">
             Email finder → Apollo people search
           </Link>
@@ -152,11 +158,11 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
                 SignalHire credits left: <strong>{formatNumber(sh.credits.left)}</strong>.{" "}
               </>
             )}
-            {prospeoReady && pr?.credits && (
-              <>
-                Prospeo credits left: <strong>{formatNumber(pr.credits.left)}</strong>.{" "}
-              </>
-            )}
+            {OTHERS.filter((p) => isReady(p) && others[p]?.credits).map((p) => (
+              <Fragment key={p}>
+                {PROVIDER[p]} credits left: <strong>{formatNumber(others[p]!.credits!.left)}</strong>.{" "}
+              </Fragment>
+            ))}
             10 % is always kept back.
           </p>
           {usable.length > 1 && (
@@ -168,7 +174,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
                   <option key={p} value={p}>
                     Only {PROVIDER[p]}
                     {p === "signalhire" && " (work email and work phone)"}
-                    {p === "prospeo" && " (verified work email)"}
+                    {p !== "apollo" && p !== "signalhire" && " (work email)"}
                   </option>
                 ))}
               </select>

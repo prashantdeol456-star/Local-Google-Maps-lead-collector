@@ -81,7 +81,7 @@ function KeyCard({ status, onSaved }: { status: Status; onSaved: (s: Status) => 
   );
 }
 
-const BY = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp" };
+const BY = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp", getprospect: "GetProspect" };
 
 function TryIt({ onDone, hunter }: { onDone: () => void; hunter: boolean }) {
   const [name, setName] = useState("");
@@ -98,7 +98,7 @@ function TryIt({ onDone, hunter }: { onDone: () => void; hunter: boolean }) {
   return (
     <div className="card space-y-3 p-4">
       <h2 className="font-semibold">Try it</h2>
-      <p className="text-sm text-slate-600 dark:text-slate-300">Contact Finder does the same from a LinkedIn profile or a website. Results come from Hunter, or Snov.io / Skrapp when Hunter cannot answer: check the confidence before you write.</p>
+      <p className="text-sm text-slate-600 dark:text-slate-300">Contact Finder does the same from a LinkedIn profile or a website. Results come from Hunter, or Snov.io / Skrapp / GetProspect when Hunter cannot answer: check the confidence before you write.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         <input className="input" placeholder="Person's full name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Full name" />
         <input className="input" placeholder="Company name" value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company name" />
@@ -150,6 +150,8 @@ export function EmailFinderPage() {
   const snov = useSnovStatus().data;
   const skrapp = useProviderStatus("skrapp").data;
   const skrappReady = !!skrapp?.configured && skrapp.status !== "disabled";
+  const gp = useProviderStatus("getprospect").data;
+  const gpReady = !!gp?.configured && gp.status !== "disabled";
   const snovReady = !!snov?.configured && snov.status !== "disabled";
   return (
     <>
@@ -185,7 +187,7 @@ export function EmailFinderPage() {
       </nav>
       {status.isPending && tab !== "apollo" && <Spinner />}
       {tab === "apollo" && <EmailFinderApollo />}
-      {s && tab === "bulk" && <EmailFinderBulk hunterReady={(s.configured && s.status !== "disabled") || snovReady || skrappReady} creditsLeft={s.credits?.left ?? (snovReady ? snov?.credits?.left : skrapp?.credits?.left) ?? null} />}
+      {s && tab === "bulk" && <EmailFinderBulk hunterReady={(s.configured && s.status !== "disabled") || snovReady || skrappReady || gpReady} creditsLeft={s.credits?.left ?? (snovReady ? snov : skrappReady ? skrapp : gp)?.credits?.left ?? null} />}
       {status.error && tab !== "apollo" && <ErrorBox error={status.error} />}
       {refresh.error && <ErrorBox error={refresh.error} />}
       {s && tab === "key" && (
@@ -204,7 +206,7 @@ export function EmailFinderPage() {
           <ProviderKeyCard name="skrapp" label="Skrapp">
             The third email finder: used when Hunter and Snov.io cannot answer, for a name plus the company's website. In Skrapp open Integrations → API key, copy it and paste it here. 1 credit per email found.
           </ProviderKeyCard>
-          {((s.configured && s.status !== "disabled") || snovReady || skrappReady) && <TryIt hunter={s.configured && s.status !== "disabled"} onDone={() => void client.invalidateQueries({ queryKey: ["enrich"], refetchType: "all" }).then(() => client.invalidateQueries({ queryKey: ["snov"] })).then(() => client.invalidateQueries({ queryKey: ["provider"] }))} />}
+          {((s.configured && s.status !== "disabled") || snovReady || skrappReady || gpReady) && <TryIt hunter={s.configured && s.status !== "disabled"} onDone={() => void client.invalidateQueries({ queryKey: ["enrich"], refetchType: "all" }).then(() => client.invalidateQueries({ queryKey: ["snov"] })).then(() => client.invalidateQueries({ queryKey: ["provider"] }))} />}
           <div className="card">
             <h2 className="border-b border-slate-200 p-4 font-semibold dark:border-slate-800">Recent lookups</h2>
             {s.recent.length === 0 ? (

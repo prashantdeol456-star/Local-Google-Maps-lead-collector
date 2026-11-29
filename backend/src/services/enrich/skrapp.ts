@@ -77,9 +77,6 @@ export class SkrappService extends CreditProvider {
     const fullName = fullNameInput.replace(/\s+/g, " ").trim();
     const [firstName, ...rest] = fullName.split(" ");
     if (!firstName || !rest.length) throw Errors.badRequest("Give the person's first and last name");
-    if (!(await this.usable())) await this.account();
-    const r = await this.ask<FoundEmail>(`skrapp:${fullName.toLowerCase()}|${domain}`, "email_finder", (key) => this.client.findEmail(key, { firstName, lastName: rest.join(" "), domain }));
-    if (r.status === "blocked" || r.status === "failed") throw Errors.conflict(r.code === "NO_CREDITS" ? "NO_CREDITS" : "SKRAPP_FAILED", r.error);
-    return { status: r.status, result: r.result, creditsLeft: r.creditsLeft };
+    return this.emailLookup(`skrapp:${fullName.toLowerCase()}|${domain}`, (key) => this.client.findEmail(key, { firstName, lastName: rest.join(" "), domain }));
   }
 }

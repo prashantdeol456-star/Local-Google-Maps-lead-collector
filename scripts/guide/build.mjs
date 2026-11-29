@@ -320,11 +320,11 @@ function seedBulkJob(ownerId) {
   db.close();
 }
 
-/** Demo Prospeo and Skrapp keys (never used: only the cards are shown). */
+/** Demo Prospeo, Skrapp, GetProspect and Lusha keys (never used: only the cards are shown). */
 function seedProviders(ownerId) {
   const db = new DatabaseSync(DB_FILE);
   const now = new Date().toISOString().replace("Z", "+00:00");
-  for (const [provider, hint, left, peak] of [["prospeo", "…7Kd2", 71, 75], ["skrapp", "…p0Rw", 46, 50]]) {
+  for (const [provider, hint, left, peak] of [["prospeo", "…7Kd2", 71, 75], ["skrapp", "…p0Rw", 46, 50], ["getprospect", "…2mQe", 44, 50], ["lusha", "…b8Vx", 36, 40]]) {
     db.prepare(`INSERT INTO "ProviderAccount" ("id","provider","keyEnc","keyHint","status","credits","creditsPeak","checkedAt","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?)`).run(`${provider}:${ownerId}`, provider, "demo", hint, "ok", left, peak, now, now, now);
   }
   db.close();

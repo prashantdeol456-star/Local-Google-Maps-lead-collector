@@ -76,6 +76,8 @@ import { ApolloClient } from "./services/enrich/apollo.js";
 import { SignalHireClient } from "./services/enrich/signalhire.js";
 import { SignalHireService } from "./services/enrich/signalhireService.js";
 import { ProspeoClient, ProspeoService } from "./services/enrich/prospeo.js";
+import { GetProspectClient, GetProspectService } from "./services/enrich/getprospect.js";
+import { LushaClient, LushaService } from "./services/enrich/lusha.js";
 import { SkrappClient, SkrappService } from "./services/enrich/skrapp.js";
 import { SnovClient } from "./services/enrich/snov.js";
 import { SnovService } from "./services/enrich/snovService.js";
@@ -132,6 +134,8 @@ export interface AppDeps {
   signalhireFetch?: typeof fetch;
   prospeoFetch?: typeof fetch;
   skrappFetch?: typeof fetch;
+  getprospectFetch?: typeof fetch;
+  lushaFetch?: typeof fetch;
   /** Tests: fake websites for Email finder → Bulk */
   siteFetch?: (url: string) => Promise<{ url: string; html: string } | null>;
   /** Fake AI writer / network for the AI Inbox (tests). */
@@ -141,7 +145,7 @@ export interface AppDeps {
   razorpayFetch?: typeof fetch;
 }
 
-export async function buildApp({ config, db: rawDb, logger = true, emailProvider, whatsappProvider, aiNavigator, socialFetch, replyWriter, inboxFetch, razorpayFetch, hunterFetch, apolloFetch, snovFetch, signalhireFetch, prospeoFetch, skrappFetch, siteFetch }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db: rawDb, logger = true, emailProvider, whatsappProvider, aiNavigator, socialFetch, replyWriter, inboxFetch, razorpayFetch, hunterFetch, apolloFetch, snovFetch, signalhireFetch, prospeoFetch, skrappFetch, getprospectFetch, lushaFetch, siteFetch }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger
       ? {
@@ -340,10 +344,13 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   await app.register(engagementRoutes, { engagement });
   const snov = new SnovService(db, new SnovClient(snovFetch ?? fetch, snovFetch ? { pollMs: 1 } : {}), new SecretBox(config.sessionSecret, "snov-keys"));
   const skrapp = new SkrappService(db, new SkrappClient(skrappFetch ?? fetch), new SecretBox(config.sessionSecret, "skrapp-keys"));
+  const getprospect = new GetProspectService(db, new GetProspectClient(getprospectFetch ?? fetch), new SecretBox(config.sessionSecret, "getprospect-keys"));
+  const lusha = new LushaService(db, new LushaClient(lushaFetch ?? fetch), new SecretBox(config.sessionSecret, "lusha-keys"));
   const enrich = new EnrichmentService(db, new HunterClient(hunterFetch ?? fetch), new SecretBox(config.sessionSecret, "hunter-keys"), {
     fallbacks: [
       { provider: "snov", usable: () => snov.usable(), findEmail: (name, domain) => snov.findEmail(name, domain) },
       { provider: "skrapp", usable: () => skrapp.usable(), findEmail: (name, domain) => skrapp.findEmail(name, domain) },
+      { provider: "getprospect", usable: () => getprospect.usable(), findEmail: (name, domain) => getprospect.findEmail(name, domain) },
     ],
   });
   const bulkEnrich = new BulkEnrichService(db, enrich, { fetchText: siteFetch, importContacts: (fileName, data, listName) => contacts.importSheet(fileName, data, listName) });
@@ -353,8 +360,8 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   });
   const signalhire = new SignalHireService(db, new SignalHireClient(signalhireFetch ?? fetch), new SecretBox(config.sessionSecret, "signalhire-keys"));
   const prospeo = new ProspeoService(db, new ProspeoClient(prospeoFetch ?? fetch), new SecretBox(config.sessionSecret, "prospeo-keys"), prospeoFetch ? { spacingMs: 1 } : {});
-  await app.register(linkedinRoutes, { linkedin, profiles: new ProfileLookupService(apollo, signalhire, prospeo, linkedin), timeZone: config.timeZone });
-  await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, apollo, snov, signalhire, providers: { prospeo, skrapp } });
+  await app.register(linkedinRoutes, { linkedin, profiles: new ProfileLookupService(apollo, signalhire, { prospeo, getprospect, lusha }, linkedin), timeZone: config.timeZone });
+  await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, apollo, snov, signalhire, providers: { prospeo, skrapp, getprospect, lusha } });
   await app.register(messageRoutes, { unified: new UnifiedInboxService({ whatsapp: waChats, inbox }), contacts: new ChatContactsService(db) });
   await app.register(engagementWebhookRoutes, { engagement });
   await app.register(whatsappWebhookRoutes, { provider: waProvider, onEvents: (events) => waTracking.handle(events) });

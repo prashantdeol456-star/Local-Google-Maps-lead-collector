@@ -1602,11 +1602,11 @@ model SignalHireAccount {
   updatedAt    DateTime  @updatedAt
 }
 
-/// The owner's own API key of a lookup provider (Prospeo: profile link; Skrapp: third email finder).
+/// The owner's own API key of a lookup provider (Prospeo, GetProspect, Lusha, Skrapp).
 model ProviderAccount {
   /// "<provider>:<owner's user id>" ("default" outside a user's scope)
   id           String    @id
-  /// prospeo | skrapp
+  /// prospeo | skrapp | getprospect | lusha
   provider     String
   /// Encrypted API key
   keyEnc       String

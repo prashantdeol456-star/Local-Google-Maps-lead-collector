@@ -4,9 +4,9 @@ import { ErrorBox } from "../components/ui";
 import { api } from "../lib/api";
 import { formatDate, formatNumber } from "../lib/format";
 
-// Key card of a provider that needs one API key (Prospeo, Skrapp).
+// Key card of a provider that needs one API key (Prospeo, GetProspect, Lusha, Skrapp).
 
-export type ProviderName = "prospeo" | "skrapp";
+export type ProviderName = "prospeo" | "skrapp" | "getprospect" | "lusha";
 export interface ProviderStatus {
   configured: boolean;
   keyHint: string | null;

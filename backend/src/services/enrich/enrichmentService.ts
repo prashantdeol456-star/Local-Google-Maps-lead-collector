@@ -18,8 +18,8 @@ import { Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
 import { HunterError, type FoundEmail, type HunterBalance, type HunterClient, type VerifiedEmail } from "./hunter.js";
 
-export type EmailProviderName = "hunter" | "snov" | "skrapp";
-export const EMAIL_PROVIDER_LABEL: Record<EmailProviderName, string> = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp" };
+export type EmailProviderName = "hunter" | "snov" | "skrapp" | "getprospect";
+export const EMAIL_PROVIDER_LABEL: Record<EmailProviderName, string> = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp", getprospect: "GetProspect" };
 export const CACHE_DAYS = 30;
 export const SAFETY_MARGIN = 0.1;
 export const MAX_DOMAIN_EMAILS = 5;
@@ -65,8 +65,8 @@ export class EnrichmentService {
     private readonly box: SecretBox,
     private readonly opts: {
       now?: () => Date;
-      /** Other providers (Snov.io, Skrapp) for name + website, asked in this order when Hunter cannot answer. */
-      fallbacks?: { provider: "snov" | "skrapp"; usable: () => Promise<boolean>; findEmail: (fullName: string, domain: string) => Promise<LookupOutcome<FoundEmail>> }[];
+      /** Other providers (Snov.io, Skrapp, GetProspect) for name + website, asked in this order when Hunter cannot answer. */
+      fallbacks?: { provider: Exclude<EmailProviderName, "hunter">; usable: () => Promise<boolean>; findEmail: (fullName: string, domain: string) => Promise<LookupOutcome<FoundEmail>> }[];
     } = {},
   ) {}
 
@@ -259,7 +259,7 @@ export class EnrichmentService {
 
   /**
    * A person's work email from their name and company (or their LinkedIn profile): Hunter, or
-   * Snov.io, then Skrapp, when Hunter has no key / is switched off / has no credits left and the
+   * Snov.io, Skrapp, then GetProspect, when Hunter has no key / is switched off / has no credits left and the
    * website is known.
    */
   async findEmail(q: { fullName: string; domain?: string | null; company?: string | null; linkedinUrl?: string | null }): Promise<LookupOutcome<FoundEmail> & { provider: EmailProviderName }> {

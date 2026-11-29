@@ -16,7 +16,7 @@ import { parseConnectionsCsv, type CsvRowError } from "./csvImport.js";
 // LinkedIn profiles saved by hand (LinkedIn Helper extension, CSV import, admin edits).
 // Separate from Google Maps leads: no dedupe with them, no campaigns.
 
-export type LinkedInSource = "extension" | "csv" | "admin" | "apollo" | "signalhire" | "prospeo";
+export type LinkedInSource = "extension" | "csv" | "admin" | "apollo" | "signalhire" | "prospeo" | "getprospect" | "lusha";
 
 const MAX_ITEMS = 20;
 const SCALARS = ["name", "headline", "company", "location", "birthday", "address", "connectedSince", "notes", "tag"] as const;

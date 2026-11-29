@@ -11,16 +11,13 @@
 import type { SecretBox } from "../../utils/secretBox.js";
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import type { RevealedPerson } from "./apollo.js";
-import type { RevealOutcome } from "./apolloService.js";
-import { CreditProvider, ProviderError, type Answer, type ProviderCredits } from "./creditProvider.js";
+import { CreditProvider, ProviderError, workEmail, type Answer, type Deliver, type ProviderCredits } from "./creditProvider.js";
 
 const BASE = "https://api.prospeo.io";
-const MAX = 25;
 type Json = Record<string, unknown>;
 const obj = (v: unknown) => (v && typeof v === "object" ? (v as Json) : {});
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const FREE_MAIL = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|rediffmail|proton|protonmail|zoho)\.[a-z.]+$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function dates(j: Json): string | null {
@@ -36,9 +33,7 @@ export function prospeoPerson(body: Json): RevealedPerson | null {
   const name = str(p.full_name) ?? [str(p.first_name), str(p.last_name)].filter(Boolean).join(" ");
   if (!name) return null;
   const email = obj(p.email);
-  const found = email.revealed === true ? str(email.email)?.toLowerCase() : null;
-  // Work emails only.
-  const value = found && !FREE_MAIL.test(found) ? found : null;
+  const value = email.revealed === true ? workEmail(email.email) : null;
   const loc = obj(p.location);
   const domain = (str(c.domain) ?? str(c.website))?.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, "") || null;
   const hq = obj(c.phone_hq);
@@ -48,7 +43,7 @@ export function prospeoPerson(body: Json): RevealedPerson | null {
     title: str(p.current_job_title),
     company: str(c.name),
     domain,
-    email: value && /^[^\s@*]+@[^\s@*]+\.[a-z]{2,}$/.test(value) ? value : null,
+    email: value,
     emailStatus: value ? (str(email.status)?.toLowerCase() ?? null) : null,
     linkedinUrl: str(p.linkedin_url),
     city: str(loc.city),
@@ -121,28 +116,7 @@ export class ProspeoService extends CreditProvider {
     });
   }
 
-  /** The people behind LinkedIn profile links; see ApolloService.lookUpProfiles for `deliver`. */
-  async lookUpProfiles(urls: string[], deliver: (url: string, person: RevealedPerson) => Promise<string | null>) {
-    if (!(await this.usable())) await this.account(); // says what is missing
-    const items: RevealOutcome[] = [];
-    let creditsLeft: number | null = null;
-    let stop: { status: "blocked" | "failed"; error: string } | null = null;
-    for (const url of [...new Set(urls)].slice(0, MAX)) {
-      if (stop) {
-        items.push({ id: url, person: null, ...stop });
-        continue;
-      }
-      const r = await this.ask<RevealedPerson>(`prospeo:li:${url.slice(url.lastIndexOf("/") + 1)}`, "prospeo_profile", (key) => this.client.byLinkedIn(key, url));
-      creditsLeft = r.creditsLeft ?? creditsLeft;
-      if (r.status === "blocked" || r.status === "failed") {
-        items.push({ id: url, status: r.status, person: null, error: r.error });
-        if (r.stop) stop = { status: r.status, error: r.error };
-        continue;
-      }
-      items.push({ id: url, status: r.status, person: r.result });
-      const reason: string | null = r.result ? await deliver(url, r.result) : null;
-      if (reason) stop = { status: "failed", error: reason };
-    }
-    return { items, creditsLeft };
+  lookUpProfiles(urls: string[], deliver: Deliver) {
+    return this.profiles(urls, deliver, (key, url) => this.client.byLinkedIn(key, url));
   }
 }

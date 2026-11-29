@@ -22,7 +22,7 @@ const CONTACT_PAGES = 3;
 
 export interface Found {
   value: string;
-  source: "given" | "website" | "contact_page" | "hunter" | "snov" | "skrapp";
+  source: "given" | "website" | "contact_page" | "hunter" | "snov" | "skrapp" | "getprospect";
 }
 
 /** Header names people use for each column (lower-case, without spaces and punctuation). */

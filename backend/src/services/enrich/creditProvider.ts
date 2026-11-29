@@ -1,9 +1,9 @@
 // Shared base for lookup providers that work with one API key of the user's own account (Prospeo,
-// Skrapp). Keeps the key (encrypted) and the "zero-cost gateway" rules in one place:
+// GetProspect, Lusha, Skrapp). Keeps the key (encrypted) and the "zero-cost gateway" rules in one place:
 //   - no key, a switched-off key or unknown credits → no request;
 //   - credits are read first (free; not again within a minute of a batch); a lookup is sent only if credits left − credits held for
 //     unfinished lookups − a 10 % safety margin (of the most credits seen, at least 1) covers it;
-//   - 1 credit is held first, then settled with what it cost;
+//   - the most a lookup can cost (usually 1 credit) is held first, then settled with what it cost;
 //   - a lookup that timed out keeps its credit held; a refused key is switched off;
 //   - the same question within 30 days is answered from the ledger.
 // One lookup at a time per user, so two at once cannot both take the last credit.
@@ -12,7 +12,9 @@ import type { PrismaClient } from "../../generated/prisma/client.js";
 import { ownerScope } from "../../database/ownerScope.js";
 import { Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
-import { CACHE_DAYS, SAFETY_MARGIN } from "./enrichmentService.js";
+import type { RevealedPerson } from "./apollo.js";
+import type { RevealOutcome } from "./apolloService.js";
+import { CACHE_DAYS, SAFETY_MARGIN, type LookupOutcome } from "./enrichmentService.js";
 
 /** status: HTTP-like. 0 = no answer, 401 = key refused, 402 = no credits, 429 = too fast. */
 export class ProviderError extends Error {
@@ -47,7 +49,21 @@ export interface ProviderInfo {
   credits: (key: string) => Promise<ProviderCredits>;
   /** Pause between two paid requests (the provider's rate limit) */
   spacingMs?: number;
+  /** The most credits one lookup can cost (default 1) */
+  holdUnits?: number;
 }
+
+/** See ApolloService.lookUpProfiles: saves a found person; a text stops the batch. */
+export type Deliver = (url: string, person: RevealedPerson) => Promise<string | null>;
+
+const FREE_MAIL = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|rediffmail|proton|protonmail|zoho)\.[a-z.]+$/;
+/** The address when it is a work email; null for free mailboxes and masked or broken ones. */
+export function workEmail(v: unknown): string | null {
+  const email = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return /^[^\s@*]+@[^\s@*]+\.[a-z]{2,}$/.test(email) && !FREE_MAIL.test(email) ? email : null;
+}
+
+const MAX_PROFILES = 25;
 
 const FRESH_MS = 60_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -170,8 +186,41 @@ export class CreditProvider {
     if (!(err instanceof ProviderError)) return err;
     if (err.status === 401) return Errors.badRequest(`${this.info.label} does not accept this key: copy it again (${this.info.keyHelp})`);
     if (err.status === 402) return Errors.conflict("NO_CREDITS", `${this.info.label}: your credits (or today's limit) are used up`);
-    if (err.status === 429) return Errors.conflict("RATE_LIMIT", `${this.info.label} asks to slow down: try again in a minute`);
+    if (err.status === 429) return Errors.conflict("RATE_LIMIT", `${this.info.label} asks to slow down: try again in a minute (or your plan's limit for the day or month is used up)`);
     return Errors.badRequest(err.message);
+  }
+
+  /** The people behind LinkedIn profile links, one question each. */
+  protected async profiles(urls: string[], deliver: Deliver, call: (key: string, url: string) => Promise<Answer<RevealedPerson>>) {
+    if (!(await this.usable())) await this.account(); // says what is missing
+    const items: RevealOutcome[] = [];
+    let creditsLeft: number | null = null;
+    let stop: { status: "blocked" | "failed"; error: string } | null = null;
+    for (const url of [...new Set(urls)].slice(0, MAX_PROFILES)) {
+      if (stop) {
+        items.push({ id: url, person: null, ...stop });
+        continue;
+      }
+      const r = await this.ask<RevealedPerson>(`${this.info.provider}:li:${url.slice(url.lastIndexOf("/") + 1)}`, `${this.info.provider}_profile`, (key) => call(key, url));
+      creditsLeft = r.creditsLeft ?? creditsLeft;
+      if (r.status === "blocked" || r.status === "failed") {
+        items.push({ id: url, status: r.status, person: null, error: r.error });
+        if (r.stop) stop = { status: r.status, error: r.error };
+        continue;
+      }
+      items.push({ id: url, status: r.status, person: r.result });
+      const reason: string | null = r.result ? await deliver(url, r.result) : null;
+      if (reason) stop = { status: "failed", error: reason };
+    }
+    return { items, creditsLeft };
+  }
+
+  /** A work email by name and website; throws when the provider could not be asked. */
+  protected async emailLookup<T>(queryKey: string, call: (key: string) => Promise<Answer<T>>): Promise<LookupOutcome<T>> {
+    if (!(await this.usable())) await this.account();
+    const r = await this.ask<T>(queryKey, "email_finder", call);
+    if (r.status === "blocked" || r.status === "failed") throw Errors.conflict(r.code === "NO_CREDITS" ? "NO_CREDITS" : "PROVIDER_FAILED", r.error);
+    return { status: r.status, result: r.result, creditsLeft: r.creditsLeft };
   }
 
   /** Asks one question under the rules above. Never throws for provider problems (see AskOutcome). */
@@ -190,13 +239,14 @@ export class CreditProvider {
         return { status: "failed", result: null, creditsLeft: null, error: err instanceof Error ? err.message : String(err), stop: true, code: "OTHER" };
       }
       const margin = this.margin(credits.peak);
-      if (credits.left - (await this.heldUnits()) - margin < 1) {
+      const hold = this.info.holdUnits ?? 1;
+      if (credits.left - (await this.heldUnits()) - margin < hold) {
         return { status: "blocked", result: null, creditsLeft: credits.left, error: `Not enough ${this.info.label} credits (${credits.left} left, ${margin} kept as a safety margin)`, stop: true, code: "NO_CREDITS" };
       }
       const wait = (this.lastPaid.get(acc.id) ?? 0) + (this.info.spacingMs ?? 0) - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       this.lastPaid.set(acc.id, Date.now());
-      const row = await this.db.enrichLookup.create({ data: { provider, kind, queryKey, reservedUnits: 1, status: "reserved" } });
+      const row = await this.db.enrichLookup.create({ data: { provider, kind, queryKey, reservedUnits: hold, status: "reserved" } });
       try {
         const a = await call(this.box.open(acc.keyEnc));
         await this.db.enrichLookup.update({ where: { id: row.id }, data: { status: a.result ? "done" : "not_found", usedUnits: a.used, result: a.result ? JSON.stringify(a.result) : null, settledAt: new Date() } });

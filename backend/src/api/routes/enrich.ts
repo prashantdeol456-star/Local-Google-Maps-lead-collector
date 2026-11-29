@@ -34,6 +34,8 @@ const ApolloSearchBody = z.object({
   page: z.number().int().min(1).max(500).default(1),
 });
 
+const PROVIDER_NAMES = ["prospeo", "skrapp", "getprospect", "lusha"] as const;
+
 const MAX_BASE64 = Math.ceil((5 * 1024 * 1024 * 4) / 3); // 5 MB sheet
 
 const JobBody = z.object({
@@ -45,7 +47,7 @@ const JobBody = z.object({
   hunterBudget: z.number().int().min(0).max(1000).default(0),
 });
 
-export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService; providers: { prospeo: CreditProvider; skrapp: CreditProvider } }) {
+export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService; providers: Record<(typeof PROVIDER_NAMES)[number], CreditProvider> }) {
   const { enrich, bulk, apollo, snov, signalhire, providers } = opts;
 
   // ---- Bulk: a sheet of companies / people ----
@@ -90,8 +92,8 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
   });
   app.post("/api/enrich/signalhire/refresh", async () => signalhire.refresh());
 
-  // ---- Providers with one API key: Prospeo (profile link), Skrapp (third email finder) ----
-  const providerOf = (params: unknown) => providers[parse(z.object({ name: z.enum(["prospeo", "skrapp"]) }), params).name];
+  // ---- Providers with one API key: Prospeo, GetProspect, Lusha (profile link), Skrapp and GetProspect (email finder) ----
+  const providerOf = (params: unknown) => providers[parse(z.object({ name: z.enum(PROVIDER_NAMES) }), params).name];
   app.get("/api/enrich/provider/:name/status", async (request) => providerOf(request.params).status());
   app.put("/api/enrich/provider/:name/key", async (request) => {
     requireSession(request);

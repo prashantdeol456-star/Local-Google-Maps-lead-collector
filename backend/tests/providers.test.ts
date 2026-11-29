@@ -54,6 +54,54 @@ const fakeSkrapp = (async (input: string | URL | Request, init?: RequestInit) =>
   return json({ email: `${first}@${url.searchParams.get("domain")}`, quality: { status: first === "Dead" ? "invalid" : "valid" } });
 }) as typeof fetch;
 
+let gpLeft = 30;
+const gpBodies: { path: string; body: Record<string, unknown> | null }[] = [];
+const fakeGetProspect = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const body = init?.body ? JSON.parse(String(init.body)) : null;
+  gpBodies.push({ path: url.pathname, body });
+  const ok = (data: unknown) => json({ success: true, data, metadata: {} });
+  const none = () => json({ success: false, data: null, metadata: {}, errors: [{ name: "NOT_FOUND", message: "x" }] });
+  if (new Headers(init?.headers).get("x-api-key") !== GOOD) return json({ success: false, data: null, errors: [{ name: "UNAUTHORIZED" }] }, 401);
+  if (url.pathname === "/v2/credits") return ok({ email_search: { available: gpLeft }, reset_at: "2027-01-01T00:00:00.000Z" });
+  if (url.pathname === "/v2/email/find") {
+    if (body.data.full_name === "Nobody Here") return none();
+    gpLeft -= 1;
+    return ok({ email: `asha@${body.data.domain}`, status: "valid", free_email: false });
+  }
+  const li: string = body.data.linkedin_url;
+  if (li.endsWith("gp-nobody")) return none();
+  if (li.endsWith("gp-searching")) return ok({ id: "g2", full_name: "Late Person", email: { status: "searching", address: null, revealed: false, retry_after: 60 }, linkedin_url: li });
+  gpLeft -= 1;
+  return ok({
+    id: "g1",
+    full_name: "Gita Rao",
+    email: { status: "valid", address: "Gita@gp.example.in", revealed: true },
+    mobile_phone: { status: "not_requested", number: null },
+    location: { city: "Pune", state: "Maharashtra", country: "India" },
+    linkedin_url: li,
+    primary_position: { job_title: "Buyer", start_date: "2022-01", company: { name: "GP Foods", website: "gp.example.in", industry: "Food", employee_count: 40 } },
+  });
+}) as typeof fetch;
+
+let lushaLeft = 40;
+const lushaBodies: { path: string; body: Record<string, unknown> | null }[] = [];
+const fakeLusha = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const body = init?.body ? JSON.parse(String(init.body)) : null;
+  lushaBodies.push({ path: url.pathname, body });
+  if (new Headers(init?.headers).get("api_key") !== GOOD) return json({ statusCode: 401, message: "Invalid API key" }, 401);
+  if (url.pathname === "/v3/account/usage") return json({ credits: { total: 40, used: 40 - lushaLeft, remaining: lushaLeft }, plan: {} });
+  if (url.pathname === "/v3/contacts/search") {
+    const li: string = body.contacts[0].linkedinUrl;
+    if (li.endsWith("lu-nobody")) return json({ results: [{ error: { code: "NOT_FOUND" } }], billing: { creditsCharged: 0 } });
+    lushaLeft -= 1;
+    return json({ results: [{ id: li.endsWith("lu-dear") ? "dear" : "l1", firstName: "Lata", lastName: "Sen", jobTitle: { title: "Head of Buying" }, company: { name: "Lu Mart", domain: "www.lu.example.in" }, location: { city: "Kolkata", country: "India" }, socialLinks: { linkedin: li }, canReveal: [{ field: "emails", credits: li.endsWith("lu-dear") ? 5 : 1 }, { field: "phones", credits: 5 }] }], billing: { creditsCharged: 1 } });
+  }
+  lushaLeft -= 1;
+  return json({ results: [{ id: "l1", fullName: "Lata Sen", emails: [{ email: "lata.home@private.example.com", type: "private" }, { email: "Lata@lu.example.in", type: "work", confidence: "A+" }], phones: [] }], billing: { creditsCharged: 1 } });
+}) as typeof fetch;
+
 const fakeApollo = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
   if (url.pathname.endsWith("/credit_usage_stats")) return json({ credit_usage_stats: { lead_credit: { limit: 100, consumed: 0, left_over: 100 } } });
@@ -78,7 +126,7 @@ async function customer(name: string) {
 }
 
 beforeAll(async () => {
-  t = await createTestApp({ loginRateLimitPerMinute: 1000 }, { prospeoFetch: fakeProspeo, skrappFetch: fakeSkrapp, apolloFetch: fakeApollo });
+  t = await createTestApp({ loginRateLimitPerMinute: 1000 }, { prospeoFetch: fakeProspeo, skrappFetch: fakeSkrapp, getprospectFetch: fakeGetProspect, lushaFetch: fakeLusha, apolloFetch: fakeApollo });
   superAuth = { authorization: `Bearer ${(await t.app.inject({ method: "POST", url: "/api/auth/token", payload: { email: t.credentials.email, password: t.credentials.password } })).json().token}` };
 });
 afterAll(async () => {
@@ -157,5 +205,53 @@ describe("Skrapp email finder", () => {
     expect((await find("Limit Reached")).json().error).toMatchObject({ code: "NO_CREDITS" });
     // The key stays usable: only its credits were the problem.
     expect((await req("GET", "/api/enrich/provider/skrapp/status")).json().status).toBe("ok");
+  });
+});
+
+describe("GetProspect", () => {
+  it("finds people by profile link, without phones, and does not pay for a running search", async () => {
+    const req = await customer("gp_a");
+    expect((await req("PUT", "/api/enrich/provider/getprospect/key", { key: BAD })).json().error.message).toMatch(/does not accept/);
+    expect((await req("PUT", "/api/enrich/provider/getprospect/key", { key: GOOD })).json()).toMatchObject({ credits: { left: 30, margin: 3 } });
+    const links = [link("gita"), link("gp-nobody"), link("gp-searching")];
+    const res = await req("POST", "/api/linkedin/profile-lookup", { links, source: "getprospect" });
+    expect(statuses(res), res.body).toEqual(["new", "not_found", "failed"]);
+    expect(res.json().items[0]).toMatchObject({ provider: "getprospect", person: { name: "Gita Rao", title: "Buyer", company: "GP Foods", email: "gita@gp.example.in", phones: [] } });
+    expect(res.json().items[2].error).toMatch(/still searching/);
+    expect(gpBodies.at(-1)!.body).toEqual({ data: { linkedin_url: link("gp-searching") }, enrich_email: true, enrich_phone: false });
+    expect((await req("GET", "/api/enrich/provider/getprospect/status")).json().credits).toMatchObject({ left: 29, held: 0 });
+    // Only the running search is asked again.
+    const n = gpBodies.filter((b) => b.path === "/v2/people/enrich").length;
+    await req("POST", "/api/linkedin/profile-lookup", { links, source: "getprospect" });
+    expect(gpBodies.filter((b) => b.path === "/v2/people/enrich").length).toBe(n + 1);
+  });
+
+  it("is the last email finder", async () => {
+    const req = await customer("gp_b");
+    await req("PUT", "/api/enrich/provider/getprospect/key", { key: GOOD });
+    const find = (fullName: string) => req("POST", "/api/enrich/find-email", { fullName, domain: "acme.example.in" });
+    expect((await find("Asha Verma")).json()).toMatchObject({ status: "found", provider: "getprospect", result: { email: "asha@acme.example.in" } });
+    expect((await find("Nobody Here")).json()).toMatchObject({ status: "not_found", provider: "getprospect" });
+  });
+});
+
+describe("Lusha", () => {
+  it("keeps the work email only, never reveals phones and skips dear emails", async () => {
+    const req = await customer("lu_a");
+    expect((await req("PUT", "/api/enrich/provider/lusha/key", { key: GOOD })).json()).toMatchObject({ credits: { left: 40, margin: 4 } });
+    const res = await req("POST", "/api/linkedin/profile-lookup", { links: [link("lata"), link("lu-nobody"), link("lu-dear")], source: "lusha" });
+    expect(statuses(res), res.body).toEqual(["new", "not_found", "new"]);
+    expect(res.json().items[0]).toMatchObject({ provider: "lusha", person: { name: "Lata Sen", title: "Head of Buying", company: "Lu Mart", email: "lata@lu.example.in", phones: [] } });
+    expect(res.json().items[2].person.email).toBeNull();
+    expect(lushaBodies.filter((b) => b.path === "/v3/contacts/enrich").map((b) => b.body)).toEqual([{ ids: ["l1"], reveal: ["emails"], waterfallEnabled: false }]);
+    expect((await req("GET", "/api/enrich/provider/lusha/status")).json().credits.left).toBe(37);
+    expect(JSON.stringify([await t.db.enrichLookup.findMany(), await t.db.linkedInLead.findMany()])).not.toContain("lata.home");
+  });
+
+  it("needs room for both credits", async () => {
+    lushaLeft = 2;
+    const req = await customer("lu_b");
+    await req("PUT", "/api/enrich/provider/lusha/key", { key: GOOD });
+    expect(statuses(await req("POST", "/api/linkedin/profile-lookup", { links: [link("lata2")], source: "lusha" }))).toEqual(["blocked"]);
   });
 });

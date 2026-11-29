@@ -1,5 +1,5 @@
 // LinkedIn Leads → "Get by profile link": the person behind a LinkedIn profile link, from Apollo.io,
-// SignalHire and/or Prospeo with the user's own keys (at most 1 credit each, see their services for the
+// SignalHire, Prospeo, GetProspect and/or Lusha with the user's own keys (at most 1 credit each, see their services for the
 // spending rules). LinkedIn itself is never opened or read. Found people are saved as LinkedIn
 // leads; a lead that is saved already only gets its empty fields filled. Business contacts only:
 // work emails and (SignalHire) work phones, never personal emails or mobiles.
@@ -10,19 +10,24 @@ import { readSheet } from "../contacts/sheet.js";
 import type { RevealedPerson } from "../enrich/apollo.js";
 import type { ApolloService, RevealOutcome } from "../enrich/apolloService.js";
 import type { SignalHireService } from "../enrich/signalhireService.js";
-import type { ProspeoService } from "../enrich/prospeo.js";
+import type { Deliver } from "../enrich/creditProvider.js";
 import type { LinkedInService } from "./linkedinService.js";
 
 /** Links in one request (the page sends more in several requests). */
 export const MAX_LINKS = 25;
 export const MAX_SHEET_LINKS = 500;
 
-export const LOOKUP_SOURCES = ["apollo", "signalhire", "prospeo", "all", "both"] as const;
-/** all (older name: both): Apollo first, then SignalHire, then Prospeo for the ones without an email */
+export const LOOKUP_SOURCES = ["apollo", "signalhire", "prospeo", "getprospect", "lusha", "all", "both"] as const;
+/** all (older name: both): Apollo first, then SignalHire, Prospeo, GetProspect and Lusha for the ones without an email */
 export type LookupSource = (typeof LOOKUP_SOURCES)[number];
-const PROVIDERS = ["apollo", "signalhire", "prospeo"] as const;
+const PROVIDERS = ["apollo", "signalhire", "prospeo", "getprospect", "lusha"] as const;
 type Provider = (typeof PROVIDERS)[number];
-const LABEL: Record<Provider, string> = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo" };
+const LABEL: Record<Provider, string> = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo", getprospect: "GetProspect", lusha: "Lusha" };
+
+interface ProfileProvider {
+  usable(): Promise<boolean>;
+  lookUpProfiles(urls: string[], deliver: Deliver): Promise<{ items: RevealOutcome[]; creditsLeft: number | null }>;
+}
 
 export interface ProfileOutcome {
   /** The link as given */
@@ -69,7 +74,7 @@ export class ProfileLookupService {
   constructor(
     private readonly apollo: ApolloService,
     private readonly signalhire: SignalHireService,
-    private readonly prospeo: ProspeoService,
+    private readonly others: { prospeo: ProfileProvider; getprospect: ProfileProvider; lusha: ProfileProvider },
     private readonly linkedin: LinkedInService,
   ) {}
 
@@ -93,7 +98,7 @@ export class ProfileLookupService {
       if (!url) items.push({ input, profileUrl: null, status: "invalid", cached: false, leadId: null, provider: null, person: null, error: "Not a LinkedIn profile link (linkedin.com/in/…)" });
       else if (!byUrl.has(url)) byUrl.set(url, input);
     }
-    const left: Record<Provider, number | null> = { apollo: null, signalhire: null, prospeo: null };
+    const left: Record<Provider, number | null> = { apollo: null, signalhire: null, prospeo: null, getprospect: null, lusha: null };
     const urls = [...byUrl.keys()];
     const done = new Map<string, ProfileOutcome>();
     let problem: AppError | null = null;
@@ -131,7 +136,7 @@ export class ProfileLookupService {
   }
 
   private service(p: Provider) {
-    return p === "apollo" ? this.apollo : p === "signalhire" ? this.signalhire : this.prospeo;
+    return p === "apollo" ? this.apollo : p === "signalhire" ? this.signalhire : this.others[p];
   }
 
   private async ask(provider: Provider, urls: string[], byUrl: Map<string, string>, tag: string | null) {
