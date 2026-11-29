@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { EmptyState, ErrorBox, Spinner, StatCard } from "../components/ui";
+import { SignalHireCard } from "./EmailFinderSignalHire";
 import { api, withViewOwner } from "../lib/api";
 import { formatDate, formatNumber } from "../lib/format";
 
@@ -223,6 +224,7 @@ export function EmailFinderApollo() {
         </div>
       )}
       <KeyCard status={s} onSaved={(next) => client.setQueryData(["apollo"], next)} />
+      <SignalHireCard />
       {s.configured && (
         <div className="flex justify-end">
           <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate()}>

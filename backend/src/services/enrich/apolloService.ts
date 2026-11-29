@@ -93,6 +93,12 @@ export class ApolloService {
     };
   }
 
+  /** Can Apollo be asked now? (configured and not switched off) */
+  async usable(): Promise<boolean> {
+    const acc = await this.db.apolloAccount.findUnique({ where: { id: ownerKey() } });
+    return !!acc && acc.status !== "disabled";
+  }
+
   async setKey(key: string | null) {
     const id = ownerKey();
     if (key === null) {

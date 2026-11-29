@@ -1583,6 +1583,25 @@ model ApolloAccount {
   updatedAt    DateTime  @updatedAt
 }
 
+/// The owner's own SignalHire API key: work email and phone behind a LinkedIn profile link.
+model SignalHireAccount {
+  /// The owner's user id ("default" outside a user's scope)
+  id           String    @id
+  /// Encrypted API key
+  keyEnc       String
+  keyHint      String
+  /// ok | disabled
+  status       String    @default("ok")
+  statusReason String?
+  /// Credits left, as SignalHire last said
+  credits      Float?
+  /// Most credits seen (the 10 % safety margin is taken from it)
+  creditsPeak  Float?
+  checkedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
 /// The owner's own Snov.io API credentials: the second email finder, used when Hunter cannot answer.
 model SnovAccount {
   /// The owner's user id ("default" outside a user's scope)

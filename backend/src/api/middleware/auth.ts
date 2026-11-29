@@ -51,7 +51,7 @@ const CUSTOMER_ROUTES = new RegExp(
       "social/linkedin-page|social/linkedin-page/:id/(posts|post|reply)",
       "social/(providers|accounts|connect/:provider)|social/accounts/:id|social/accounts/:id/check",
       // Email finder (their own Hunter key) for Contact Finder
-      "enrich/(status|hunter-key|refresh|find-email|verify-email|domain-emails|template\\.csv|jobs)|enrich/jobs/:id|enrich/jobs/:id/(export\\.csv|to-contacts)|enrich/jobs/:id/:action|enrich/apollo/(status|key|refresh|search|reveal|to-contacts|export\\.csv)|enrich/snov/(status|key|refresh)",
+      "enrich/(status|hunter-key|refresh|find-email|verify-email|domain-emails|template\\.csv|jobs)|enrich/jobs/:id|enrich/jobs/:id/(export\\.csv|to-contacts)|enrich/jobs/:id/:action|enrich/apollo/(status|key|refresh|search|reveal|to-contacts|export\\.csv)|enrich/(snov|signalhire)/(status|key|refresh)",
       // All messages: their WhatsApp and AI Inbox chats in one list
       "messages/(chats|summary|labels|contacts)|messages/chats/:source/:id/contact|messages/chats/inbox/:id",
       // Social Engagement (their own Pages and Instagram accounts)

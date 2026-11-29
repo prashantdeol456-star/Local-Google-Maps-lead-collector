@@ -4,9 +4,11 @@ import { ErrorBox, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { formatNumber, safeHref } from "../lib/format";
 import { Link } from "../lib/router";
+import { useSignalHireStatus } from "./EmailFinderSignalHire";
 
 // LinkedIn Leads → "Get by profile link": paste LinkedIn profile links (or a sheet with them) and get
-// name, job title, company and work email from Apollo.io with your own key. LinkedIn is not opened.
+// name, job title, company, work email and work phone from Apollo.io and/or SignalHire with your own
+// keys. LinkedIn is not opened.
 
 interface Outcome {
   input: string;
@@ -14,7 +16,8 @@ interface Outcome {
   status: "new" | "updated" | "not_found" | "mismatch" | "not_saved" | "blocked" | "invalid" | "failed";
   cached: boolean;
   leadId: string | null;
-  person: { name: string; title: string | null; company: string | null; email: string | null; emailStatus: string | null; linkedinUrl: string | null } | null;
+  person: { name: string; title: string | null; company: string | null; email: string | null; emailStatus: string | null; linkedinUrl: string | null; phones: string[] } | null;
+  provider: "apollo" | "signalhire" | null;
   error?: string;
 }
 interface ApolloStatus {
@@ -24,15 +27,18 @@ interface ApolloStatus {
   credits: { limit: number; left: number; held: number } | null;
 }
 
+type Source = "both" | "apollo" | "signalhire";
+const PROVIDER = { apollo: "Apollo", signalhire: "SignalHire" };
+
 const BATCH = 25;
 const MAX_LINKS = 500;
 const LABEL: Record<Outcome["status"], string> = {
   new: "Saved",
   updated: "Updated",
-  not_found: "Apollo does not have this profile",
+  not_found: "Profile not found",
   mismatch: "Different profile: not saved",
   not_saved: "Found, but not saved",
-  blocked: "Not enough Apollo credits",
+  blocked: "Not enough credits",
   invalid: "Not a profile link",
   failed: "Failed",
 };
@@ -62,6 +68,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
   const [items, setItems] = useState<Outcome[]>([]);
   const [asked, setAsked] = useState(0);
   const status = useQuery({ queryKey: ["apollo"], queryFn: () => api<ApolloStatus>("/enrich/apollo/status") });
+  const signalhire = useSignalHireStatus();
   const links = linksOf(text);
 
   const sheet = useMutation({
@@ -71,13 +78,22 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
     },
     onSuccess: (r) => setText((t) => [...new Set([...linksOf(t), ...r.links])].join("\n")),
   });
+  const s = status.data;
+  const sh = signalhire.data;
+  const apolloReady = !!s?.configured && s.status !== "disabled";
+  const signalhireReady = !!sh?.configured && sh.status !== "disabled";
+  const ready = apolloReady || signalhireReady;
+  const [choice, setChoice] = useState<Source>("both");
+  // Only what has a working key.
+  const source: Source = apolloReady && signalhireReady ? choice : signalhireReady ? "signalhire" : "apollo";
+  const perProfile = source === "both" ? "1 Apollo credit, and 1 SignalHire credit for the ones Apollo has no email for" : `1 ${PROVIDER[source]} credit`;
   const run = useMutation({
     mutationFn: async (all: string[]) => {
       setItems([]);
       setAsked(all.length);
       let done: Outcome[] = [];
       for (let i = 0; i < all.length; i += BATCH) {
-        const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + BATCH), tag: tag.trim() || null } });
+        const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + BATCH), tag: tag.trim() || null, source } });
         done = [...done, ...r.items];
         setItems(done);
         // Credits or the key stopped the batch: the rest would fail the same way.
@@ -87,26 +103,26 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ["linkedin"] });
       void client.invalidateQueries({ queryKey: ["apollo"] });
+      void client.invalidateQueries({ queryKey: ["signalhire"] });
     },
   });
 
-  const s = status.data;
-  const ready = !!s?.configured && s.status !== "disabled";
   const count = (st: Outcome["status"]) => items.filter((i) => i.status === st).length;
   return (
     <div className="card mb-6 space-y-4 p-5">
       <div>
         <h2 className="font-medium">Get details by LinkedIn profile link</h2>
         <p className="text-sm text-slate-500">
-          Name, job title, company, location and work email come from Apollo.io&apos;s database with your own Apollo key: at most 1 Apollo credit per profile, nothing when Apollo does not have it. LinkedIn is not opened.
+          Name, job title, company, location and work email (with SignalHire also the work phone) come from Apollo.io and SignalHire with your own keys: at most 1 credit per profile and provider, nothing when it does
+          not have the person. LinkedIn is not opened.
           Profiles you already have keep what you read on LinkedIn; only empty fields are filled.
         </p>
       </div>
-      {status.isPending && <Spinner />}
+      {(status.isPending || signalhire.isPending) && <Spinner />}
       {status.error && <ErrorBox error={status.error} />}
-      {s && !ready && (
+      {s && sh && !ready && (
         <p className="text-sm text-amber-700 dark:text-amber-300">
-          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : "Add your Apollo API key first: "}
+          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : sh.configured ? `Your SignalHire key is switched off: ${sh.statusReason ?? ""} ` : "Add your Apollo or SignalHire API key first: "}
           <Link className="text-brand-600 underline" to="/email-finder?tab=apollo">
             Email finder → Apollo people search
           </Link>
@@ -114,10 +130,28 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
       )}
       {ready && (
         <>
-          {s.credits && (
-            <p className="text-sm">
-              Apollo credits left: <strong>{formatNumber(s.credits.left)}</strong> of {formatNumber(s.credits.limit)} (10 % is kept back)
-            </p>
+          <p className="text-sm">
+            {apolloReady && s?.credits && (
+              <>
+                Apollo credits left: <strong>{formatNumber(s.credits.left)}</strong> of {formatNumber(s.credits.limit)}.{" "}
+              </>
+            )}
+            {signalhireReady && sh?.credits && (
+              <>
+                SignalHire credits left: <strong>{formatNumber(sh.credits.left)}</strong>.{" "}
+              </>
+            )}
+            10 % is always kept back.
+          </p>
+          {apolloReady && signalhireReady && (
+            <label className="block space-y-1">
+              <span className="label">Ask</span>
+              <select className="input w-auto" value={choice} onChange={(e) => setChoice(e.target.value as Source)}>
+                <option value="both">Apollo first, then SignalHire when there is no email</option>
+                <option value="apollo">Only Apollo</option>
+                <option value="signalhire">Only SignalHire (work email and work phone)</option>
+              </select>
+            </label>
           )}
           <label className="block space-y-1">
             <span className="label">LinkedIn profile links (one per line)</span>
@@ -148,10 +182,11 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
           {links.length > MAX_LINKS && <p className="text-sm text-amber-700">At most {MAX_LINKS} links at a time.</p>}
         </>
       )}
+      {ready && links.length > 0 && <p className="text-xs text-slate-500">At most {perProfile} per profile ({links.length} profiles).</p>}
       <div className="flex flex-wrap gap-2">
         {ready && (
           <button className="btn btn-primary" disabled={run.isPending || links.length === 0 || links.length > MAX_LINKS} onClick={() => run.mutate(links)}>
-            {run.isPending ? `Getting details… ${items.length} of ${asked}` : `Get details of ${links.length} (up to ${links.length} Apollo credits)`}
+            {run.isPending ? `Getting details… ${items.length} of ${asked}` : `Get details of ${links.length}`}
           </button>
         )}
         <button type="button" className="btn" onClick={onDone}>
@@ -162,7 +197,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
       {items.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm" role="status">
-            {count("new")} new, {count("updated")} updated, {count("not_found")} not with Apollo, {items.filter((i) => i.person?.email && i.leadId).length} with email.
+            {count("new")} new, {count("updated")} updated, {count("not_found")} not found, {items.filter((i) => i.person?.email && i.leadId).length} with email.
             {!run.isPending && asked > items.length && ` ${asked - items.length} links were not asked.`}
           </p>
           <div className="max-h-96 overflow-auto">
@@ -171,7 +206,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
                 <tr>
                   <th className="py-2 pr-4">Profile</th>
                   <th className="py-2 pr-4">Job</th>
-                  <th className="py-2 pr-4">Email</th>
+                  <th className="py-2 pr-4">Email / work phone</th>
                   <th className="py-2">Result</th>
                 </tr>
               </thead>
@@ -203,9 +238,15 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
                     <td className="py-2 pr-4">
                       {i.person?.email ?? "—"}
                       {i.person?.email && i.person.emailStatus && <span className="block text-xs text-slate-500">{i.person.emailStatus}</span>}
+                      {i.person?.phones.map((ph) => (
+                        <span key={ph} className="block text-xs">
+                          ☎ {ph}
+                        </span>
+                      ))}
                     </td>
                     <td className="py-2">
                       {LABEL[i.status]}
+                      {i.provider && i.leadId && <span className="block text-xs text-slate-500">by {PROVIDER[i.provider]}</span>}
                       {i.cached && i.person && <span className="block text-xs text-slate-500">asked before, no credit</span>}
                       {i.error && <span className="block text-xs text-amber-700 dark:text-amber-300">{i.error}</span>}
                     </td>

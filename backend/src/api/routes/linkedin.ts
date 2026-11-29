@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LINKEDIN_SORT_FIELDS, type LinkedInLeadFilters } from "../../database/repositories/index.js";
 import type { LinkedInService } from "../../services/linkedin/linkedinService.js";
-import { MAX_LINKS, type ProfileLookupService } from "../../services/linkedin/profileLookup.js";
+import { LOOKUP_SOURCES, MAX_LINKS, type ProfileLookupService } from "../../services/linkedin/profileLookup.js";
 import { formatWallClock } from "../../utils/time.js";
 import { day, dayRange } from "../leadFilters.js";
 import { IdParams, optionalText, Pagination, parse, toSkipTake } from "../validation.js";
@@ -63,7 +63,7 @@ const Filters = z.object({
   q: optionalText(200),
   company: optionalText(300),
   tag: optionalText(100),
-  source: z.enum(["extension", "csv", "admin", "apollo"]).optional(),
+  source: z.enum(["extension", "csv", "admin", "apollo", "signalhire"]).optional(),
   hasEmail: bool,
   hasPhone: bool,
   hasWebsite: bool,
@@ -113,10 +113,10 @@ export async function linkedinRoutes(app: FastifyInstance, opts: { linkedin: Lin
     return linkedin.importCsv(body.csv, body.tag ?? null);
   });
 
-  // "Get by profile link": people behind LinkedIn links, from Apollo (1 Apollo credit each).
+  // "Get by profile link": people behind LinkedIn links, from Apollo and/or SignalHire (their credits).
   app.post("/api/linkedin/profile-lookup", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request) => {
-    const b = parse(z.object({ links: z.array(z.string().trim().max(2000)).min(1).max(MAX_LINKS), tag: z.string().trim().max(100).nullish() }), request.body);
-    return profiles.lookUp(b.links, b.tag || null);
+    const b = parse(z.object({ links: z.array(z.string().trim().max(2000)).min(1).max(MAX_LINKS), tag: z.string().trim().max(100).nullish(), source: z.enum(LOOKUP_SOURCES).default("apollo") }), request.body);
+    return profiles.lookUp(b.links, b.tag || null, b.source);
   });
   app.post("/api/linkedin/profile-links", { bodyLimit: MAX_SHEET_BASE64 + 64 * 1024 }, async (request) => {
     const b = parse(z.object({ fileName: z.string().trim().min(1).max(255), data: z.string().min(1).max(MAX_SHEET_BASE64) }), request.body);

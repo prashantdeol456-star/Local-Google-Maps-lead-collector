@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { EnrichmentService } from "../../services/enrich/enrichmentService.js";
 import type { ApolloService } from "../../services/enrich/apolloService.js";
+import type { SignalHireService } from "../../services/enrich/signalhireService.js";
 import type { SnovService } from "../../services/enrich/snovService.js";
 import { templateCsv, type BulkEnrichService } from "../../services/enrich/bulkEnrich.js";
 import { IdParams } from "../validation.js";
@@ -43,8 +44,8 @@ const JobBody = z.object({
   hunterBudget: z.number().int().min(0).max(1000).default(0),
 });
 
-export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService }) {
-  const { enrich, bulk, apollo, snov } = opts;
+export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService }) {
+  const { enrich, bulk, apollo, snov, signalhire } = opts;
 
   // ---- Bulk: a sheet of companies / people ----
   app.get("/api/enrich/template.csv", async (_request, reply) =>
@@ -78,6 +79,15 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
     return bulk.toContacts(parse(IdParams, request.params).id, listName ?? null);
   });
 
+
+  // ---- SignalHire: work email and phone behind a LinkedIn profile link ----
+  app.get("/api/enrich/signalhire/status", async () => signalhire.status());
+  app.put("/api/enrich/signalhire/key", async (request) => {
+    requireSession(request);
+    const { key } = parse(z.object({ key: z.string().max(300).nullable() }), request.body);
+    return signalhire.setKey(key);
+  });
+  app.post("/api/enrich/signalhire/refresh", async () => signalhire.refresh());
 
   // ---- Snov.io: the second email finder (used when Hunter cannot answer) ----
   app.get("/api/enrich/snov/status", async () => snov.status());

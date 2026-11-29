@@ -80,6 +80,8 @@ export interface RevealedPerson {
   industry?: string | null;
   employees?: number | null;
   companyPhone?: string | null;
+  /** The person's business phones (SignalHire "work_phone" only) */
+  workPhones?: string[];
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
