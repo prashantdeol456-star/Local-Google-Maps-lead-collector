@@ -63,7 +63,7 @@ const Filters = z.object({
   q: optionalText(200),
   company: optionalText(300),
   tag: optionalText(100),
-  source: z.enum(["extension", "csv", "admin", "apollo", "signalhire"]).optional(),
+  source: z.enum(["extension", "csv", "admin", "apollo", "signalhire", "prospeo"]).optional(),
   hasEmail: bool,
   hasPhone: bool,
   hasWebsite: bool,
@@ -113,7 +113,7 @@ export async function linkedinRoutes(app: FastifyInstance, opts: { linkedin: Lin
     return linkedin.importCsv(body.csv, body.tag ?? null);
   });
 
-  // "Get by profile link": people behind LinkedIn links, from Apollo and/or SignalHire (their credits).
+  // "Get by profile link": people behind LinkedIn links, from Apollo, SignalHire and/or Prospeo (their credits).
   app.post("/api/linkedin/profile-lookup", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request) => {
     const b = parse(z.object({ links: z.array(z.string().trim().max(2000)).min(1).max(MAX_LINKS), tag: z.string().trim().max(100).nullish(), source: z.enum(LOOKUP_SOURCES).default("apollo") }), request.body);
     return profiles.lookUp(b.links, b.tag || null, b.source);

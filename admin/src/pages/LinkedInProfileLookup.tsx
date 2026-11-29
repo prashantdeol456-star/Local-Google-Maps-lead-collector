@@ -4,11 +4,15 @@ import { ErrorBox, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { formatNumber, safeHref } from "../lib/format";
 import { Link } from "../lib/router";
+import { useProviderStatus } from "./EmailFinderProvider";
 import { useSignalHireStatus } from "./EmailFinderSignalHire";
 
 // LinkedIn Leads → "Get by profile link": paste LinkedIn profile links (or a sheet with them) and get
-// name, job title, company, work email and work phone from Apollo.io and/or SignalHire with your own
-// keys. LinkedIn is not opened.
+// name, job title, company, work email and work phone from Apollo.io, SignalHire and/or Prospeo with
+// your own keys. LinkedIn is not opened.
+
+const PROVIDER = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo" };
+type Provider = keyof typeof PROVIDER;
 
 interface Outcome {
   input: string;
@@ -17,7 +21,7 @@ interface Outcome {
   cached: boolean;
   leadId: string | null;
   person: { name: string; title: string | null; company: string | null; email: string | null; emailStatus: string | null; linkedinUrl: string | null; phones: string[] } | null;
-  provider: "apollo" | "signalhire" | null;
+  provider: Provider | null;
   error?: string;
 }
 interface ApolloStatus {
@@ -27,10 +31,10 @@ interface ApolloStatus {
   credits: { limit: number; left: number; held: number } | null;
 }
 
-type Source = "both" | "apollo" | "signalhire";
-const PROVIDER = { apollo: "Apollo", signalhire: "SignalHire" };
+type Source = "all" | Provider;
 
-const BATCH = 25;
+/** Prospeo answers about 20 profiles a minute, so a request stays short. */
+const batchOf = (source: Source, prospeo: boolean) => (source === "prospeo" || (source === "all" && prospeo) ? 10 : 25);
 const MAX_LINKS = 500;
 const LABEL: Record<Outcome["status"], string> = {
   new: "Saved",
@@ -69,6 +73,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
   const [asked, setAsked] = useState(0);
   const status = useQuery({ queryKey: ["apollo"], queryFn: () => api<ApolloStatus>("/enrich/apollo/status") });
   const signalhire = useSignalHireStatus();
+  const prospeo = useProviderStatus("prospeo");
   const links = linksOf(text);
 
   const sheet = useMutation({
@@ -82,18 +87,23 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
   const sh = signalhire.data;
   const apolloReady = !!s?.configured && s.status !== "disabled";
   const signalhireReady = !!sh?.configured && sh.status !== "disabled";
-  const ready = apolloReady || signalhireReady;
-  const [choice, setChoice] = useState<Source>("both");
-  // Only what has a working key.
-  const source: Source = apolloReady && signalhireReady ? choice : signalhireReady ? "signalhire" : "apollo";
-  const perProfile = source === "both" ? "1 Apollo credit, and 1 SignalHire credit for the ones Apollo has no email for" : `1 ${PROVIDER[source]} credit`;
+  const pr = prospeo.data;
+  const prospeoReady = !!pr?.configured && pr.status !== "disabled";
+  // Only what has a working key, in the order they are asked.
+  const usable = (["apollo", "signalhire", "prospeo"] as const).filter((p) => ({ apollo: apolloReady, signalhire: signalhireReady, prospeo: prospeoReady })[p]);
+  const ready = usable.length > 0;
+  const [choice, setChoice] = useState<Source>("all");
+  const source: Source = usable.length > 1 ? (choice === "all" || usable.includes(choice) ? choice : "all") : (usable[0] ?? "apollo");
+  const names = usable.map((p) => PROVIDER[p]);
+  const perProfile = source === "all" ? `1 ${names[0]} credit, and 1 credit of ${names.slice(1).join(" and ")} only while there is no email` : `1 ${PROVIDER[source]} credit`;
   const run = useMutation({
     mutationFn: async (all: string[]) => {
       setItems([]);
       setAsked(all.length);
       let done: Outcome[] = [];
-      for (let i = 0; i < all.length; i += BATCH) {
-        const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + BATCH), tag: tag.trim() || null, source } });
+      const size = batchOf(source, prospeoReady);
+      for (let i = 0; i < all.length; i += size) {
+        const r = await api<{ items: Outcome[] }>("/linkedin/profile-lookup", { method: "POST", body: { links: all.slice(i, i + size), tag: tag.trim() || null, source } });
         done = [...done, ...r.items];
         setItems(done);
         // Credits or the key stopped the batch: the rest would fail the same way.
@@ -104,6 +114,7 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
       void client.invalidateQueries({ queryKey: ["linkedin"] });
       void client.invalidateQueries({ queryKey: ["apollo"] });
       void client.invalidateQueries({ queryKey: ["signalhire"] });
+      void client.invalidateQueries({ queryKey: ["provider"] });
     },
   });
 
@@ -113,16 +124,16 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
       <div>
         <h2 className="font-medium">Get details by LinkedIn profile link</h2>
         <p className="text-sm text-slate-500">
-          Name, job title, company, location and work email (with SignalHire also the work phone) come from Apollo.io and SignalHire with your own keys: at most 1 credit per profile and provider, nothing when it does
+          Name, job title, company, location and work email (with SignalHire also the work phone) come from Apollo.io, SignalHire and Prospeo with your own keys: at most 1 credit per profile and provider, nothing when it does
           not have the person. LinkedIn is not opened.
           Profiles you already have keep what you read on LinkedIn; only empty fields are filled.
         </p>
       </div>
-      {(status.isPending || signalhire.isPending) && <Spinner />}
+      {(status.isPending || signalhire.isPending || prospeo.isPending) && <Spinner />}
       {status.error && <ErrorBox error={status.error} />}
-      {s && sh && !ready && (
+      {s && sh && pr && !ready && (
         <p className="text-sm text-amber-700 dark:text-amber-300">
-          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : sh.configured ? `Your SignalHire key is switched off: ${sh.statusReason ?? ""} ` : "Add your Apollo or SignalHire API key first: "}
+          {s.configured ? `Your Apollo key is switched off: ${s.statusReason ?? ""} ` : sh.configured ? `Your SignalHire key is switched off: ${sh.statusReason ?? ""} ` : pr.configured ? `Your Prospeo key is switched off: ${pr.statusReason ?? ""} ` : "Add your Apollo, SignalHire or Prospeo API key first: "}
           <Link className="text-brand-600 underline" to="/email-finder?tab=apollo">
             Email finder → Apollo people search
           </Link>
@@ -141,15 +152,25 @@ export function ProfileLookupCard({ initialLinks, onDone }: { initialLinks: stri
                 SignalHire credits left: <strong>{formatNumber(sh.credits.left)}</strong>.{" "}
               </>
             )}
+            {prospeoReady && pr?.credits && (
+              <>
+                Prospeo credits left: <strong>{formatNumber(pr.credits.left)}</strong>.{" "}
+              </>
+            )}
             10 % is always kept back.
           </p>
-          {apolloReady && signalhireReady && (
+          {usable.length > 1 && (
             <label className="block space-y-1">
               <span className="label">Ask</span>
-              <select className="input w-auto" value={choice} onChange={(e) => setChoice(e.target.value as Source)}>
-                <option value="both">Apollo first, then SignalHire when there is no email</option>
-                <option value="apollo">Only Apollo</option>
-                <option value="signalhire">Only SignalHire (work email and work phone)</option>
+              <select className="input w-auto" value={source} onChange={(e) => setChoice(e.target.value as Source)}>
+                <option value="all">{names.join(", then ")} (the next one only when there is no email)</option>
+                {usable.map((p) => (
+                  <option key={p} value={p}>
+                    Only {PROVIDER[p]}
+                    {p === "signalhire" && " (work email and work phone)"}
+                    {p === "prospeo" && " (verified work email)"}
+                  </option>
+                ))}
               </select>
             </label>
           )}

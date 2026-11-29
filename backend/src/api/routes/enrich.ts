@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { EnrichmentService } from "../../services/enrich/enrichmentService.js";
 import type { ApolloService } from "../../services/enrich/apolloService.js";
 import type { SignalHireService } from "../../services/enrich/signalhireService.js";
+import type { CreditProvider } from "../../services/enrich/creditProvider.js";
 import type { SnovService } from "../../services/enrich/snovService.js";
 import { templateCsv, type BulkEnrichService } from "../../services/enrich/bulkEnrich.js";
 import { IdParams } from "../validation.js";
@@ -44,8 +45,8 @@ const JobBody = z.object({
   hunterBudget: z.number().int().min(0).max(1000).default(0),
 });
 
-export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService }) {
-  const { enrich, bulk, apollo, snov, signalhire } = opts;
+export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService; providers: { prospeo: CreditProvider; skrapp: CreditProvider } }) {
+  const { enrich, bulk, apollo, snov, signalhire, providers } = opts;
 
   // ---- Bulk: a sheet of companies / people ----
   app.get("/api/enrich/template.csv", async (_request, reply) =>
@@ -88,6 +89,16 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
     return signalhire.setKey(key);
   });
   app.post("/api/enrich/signalhire/refresh", async () => signalhire.refresh());
+
+  // ---- Providers with one API key: Prospeo (profile link), Skrapp (third email finder) ----
+  const providerOf = (params: unknown) => providers[parse(z.object({ name: z.enum(["prospeo", "skrapp"]) }), params).name];
+  app.get("/api/enrich/provider/:name/status", async (request) => providerOf(request.params).status());
+  app.put("/api/enrich/provider/:name/key", async (request) => {
+    requireSession(request);
+    const { key } = parse(z.object({ key: z.string().max(300).nullable() }), request.body);
+    return providerOf(request.params).setKey(key);
+  });
+  app.post("/api/enrich/provider/:name/refresh", async (request) => providerOf(request.params).refresh());
 
   // ---- Snov.io: the second email finder (used when Hunter cannot answer) ----
   app.get("/api/enrich/snov/status", async () => snov.status());

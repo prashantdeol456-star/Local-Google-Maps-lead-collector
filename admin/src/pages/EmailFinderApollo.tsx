@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { EmptyState, ErrorBox, Spinner, StatCard } from "../components/ui";
+import { ProviderKeyCard } from "./EmailFinderProvider";
 import { SignalHireCard } from "./EmailFinderSignalHire";
 import { api, withViewOwner } from "../lib/api";
 import { formatDate, formatNumber } from "../lib/format";
@@ -225,6 +226,9 @@ export function EmailFinderApollo() {
       )}
       <KeyCard status={s} onSaved={(next) => client.setQueryData(["apollo"], next)} />
       <SignalHireCard />
+      <ProviderKeyCard name="prospeo" label="Prospeo">
+        Job, company and verified work email behind a LinkedIn profile link (LinkedIn Leads → Get by profile link). In Prospeo open API, create a key and paste it here. 1 credit when a person is found; mobiles are never asked for.
+      </ProviderKeyCard>
       {s.configured && (
         <div className="flex justify-end">
           <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate()}>

@@ -12,7 +12,7 @@ import type { LinkedInFacets, LinkedInImportResult, LinkedInLead, LinkedInLeadPa
 
 const PAGE_SIZE = 50;
 
-const SOURCE_LABEL: Record<string, string> = { extension: "Extension", csv: "CSV import", admin: "Admin", apollo: "Apollo (profile link)", signalhire: "SignalHire (profile link)" };
+const SOURCE_LABEL: Record<string, string> = { extension: "Extension", csv: "CSV import", admin: "Admin", apollo: "Apollo (profile link)", signalhire: "SignalHire (profile link)", prospeo: "Prospeo (profile link)" };
 
 function ImportCard({ onDone }: { onDone: () => void }) {
   const client = useQueryClient();
@@ -189,7 +189,7 @@ export function LinkedInLeadsPage() {
           {select("hasEmail", hasEmail, [["", "Any"], ["true", "Has email"], ["false", "No email"]], "Email")}
           {select("hasPhone", hasPhone, [["", "Any"], ["true", "Has phone"], ["false", "No phone"]], "Phone")}
           {select("hasWebsite", hasWebsite, [["", "Any"], ["true", "Has website"], ["false", "No website"]], "Website")}
-          {select("source", source, [["", "All sources"], ["extension", "Extension"], ["csv", "CSV import"], ["admin", "Admin"], ["apollo", "Apollo (profile link)"], ["signalhire", "SignalHire (profile link)"]], "Source")}
+          {select("source", source, [["", "All sources"], ["extension", "Extension"], ["csv", "CSV import"], ["admin", "Admin"], ["apollo", "Apollo (profile link)"], ["signalhire", "SignalHire (profile link)"], ["prospeo", "Prospeo (profile link)"]], "Source")}
           <div className="space-y-1 sm:col-span-2">
             <span className="label block">Date added</span>
             <DateRangeFilter from={from} to={to} onChange={(f, t) => setSearchParams({ from: f, to: t, page: null })} />

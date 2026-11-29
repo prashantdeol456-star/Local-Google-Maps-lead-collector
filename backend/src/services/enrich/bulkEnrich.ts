@@ -15,14 +15,14 @@ import { AppError, Errors } from "../../utils/errors.js";
 import { csvRow, UTF8_BOM } from "../export/csv.js";
 import { readSheet } from "../contacts/sheet.js";
 import { fetchPublicPage, type FetchText } from "../justdial/websiteEmail.js";
-import { cleanDomain, type EnrichmentService } from "./enrichmentService.js";
+import { cleanDomain, EMAIL_PROVIDER_LABEL, type EnrichmentService } from "./enrichmentService.js";
 
 export const MAX_ROWS = 2000;
 const CONTACT_PAGES = 3;
 
 export interface Found {
   value: string;
-  source: "given" | "website" | "contact_page" | "hunter" | "snov";
+  source: "given" | "website" | "contact_page" | "hunter" | "snov" | "skrapp";
 }
 
 /** Header names people use for each column (lower-case, without spaces and punctuation). */
@@ -230,7 +230,7 @@ export class BulkEnrichService {
           if (res.result) {
             add(emails, res.result.email, res.provider);
             if (res.status === "found") hunterUsed = 1;
-          } else notes.push(`${res.provider === "snov" ? "Snov.io" : "Hunter"}: not found`);
+          } else notes.push(`${EMAIL_PROVIDER_LABEL[res.provider]}: not found`);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           notes.push(`Hunter: ${message}`);

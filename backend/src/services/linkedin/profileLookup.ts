@@ -1,5 +1,5 @@
-// LinkedIn Leads → "Get by profile link": the person behind a LinkedIn profile link, from Apollo.io
-// and/or SignalHire with the user's own keys (at most 1 credit each, see their services for the
+// LinkedIn Leads → "Get by profile link": the person behind a LinkedIn profile link, from Apollo.io,
+// SignalHire and/or Prospeo with the user's own keys (at most 1 credit each, see their services for the
 // spending rules). LinkedIn itself is never opened or read. Found people are saved as LinkedIn
 // leads; a lead that is saved already only gets its empty fields filled. Business contacts only:
 // work emails and (SignalHire) work phones, never personal emails or mobiles.
@@ -10,17 +10,19 @@ import { readSheet } from "../contacts/sheet.js";
 import type { RevealedPerson } from "../enrich/apollo.js";
 import type { ApolloService, RevealOutcome } from "../enrich/apolloService.js";
 import type { SignalHireService } from "../enrich/signalhireService.js";
+import type { ProspeoService } from "../enrich/prospeo.js";
 import type { LinkedInService } from "./linkedinService.js";
 
 /** Links in one request (the page sends more in several requests). */
 export const MAX_LINKS = 25;
 export const MAX_SHEET_LINKS = 500;
 
-export const LOOKUP_SOURCES = ["apollo", "signalhire", "both"] as const;
-/** both: Apollo first, then SignalHire for the ones without an email */
+export const LOOKUP_SOURCES = ["apollo", "signalhire", "prospeo", "all", "both"] as const;
+/** all (older name: both): Apollo first, then SignalHire, then Prospeo for the ones without an email */
 export type LookupSource = (typeof LOOKUP_SOURCES)[number];
-type Provider = "apollo" | "signalhire";
-const LABEL: Record<Provider, string> = { apollo: "Apollo", signalhire: "SignalHire" };
+const PROVIDERS = ["apollo", "signalhire", "prospeo"] as const;
+type Provider = (typeof PROVIDERS)[number];
+const LABEL: Record<Provider, string> = { apollo: "Apollo", signalhire: "SignalHire", prospeo: "Prospeo" };
 
 export interface ProfileOutcome {
   /** The link as given */
@@ -56,10 +58,18 @@ export function profileLinksIn(text: string): string[] {
 
 const isSaved = (o: ProfileOutcome) => o.status === "new" || o.status === "updated";
 
+/** One person's answers from two providers as one result. */
+function merge(before: ProfileOutcome | undefined, o: ProfileOutcome): ProfileOutcome {
+  if (!before) return o;
+  if (isSaved(o) && isSaved(before)) return { ...o, status: before.status, person: { ...o.person!, email: o.person!.email ?? before.person!.email, phones: [...new Set([...before.person!.phones, ...o.person!.phones])] } };
+  return isSaved(o) || (!isSaved(before) && o.status === "not_saved") ? o : before;
+}
+
 export class ProfileLookupService {
   constructor(
     private readonly apollo: ApolloService,
     private readonly signalhire: SignalHireService,
+    private readonly prospeo: ProspeoService,
     private readonly linkedin: LinkedInService,
   ) {}
 
@@ -70,7 +80,11 @@ export class ProfileLookupService {
     return { links: links.slice(0, MAX_SHEET_LINKS), total: links.length };
   }
 
-  async lookUp(inputs: string[], tag: string | null, source: LookupSource = "apollo"): Promise<{ items: ProfileOutcome[]; creditsLeft: number | null; signalhireCreditsLeft: number | null }> {
+  async lookUp(
+    inputs: string[],
+    tag: string | null,
+    source: LookupSource = "apollo",
+  ): Promise<{ items: ProfileOutcome[]; creditsLeft: number | null; signalhireCreditsLeft: number | null; prospeoCreditsLeft: number | null }> {
     const given = [...new Set(inputs.map((s) => s.trim()).filter(Boolean))].slice(0, MAX_LINKS);
     const byUrl = new Map<string, string>();
     const items: ProfileOutcome[] = [];
@@ -79,45 +93,45 @@ export class ProfileLookupService {
       if (!url) items.push({ input, profileUrl: null, status: "invalid", cached: false, leadId: null, provider: null, person: null, error: "Not a LinkedIn profile link (linkedin.com/in/…)" });
       else if (!byUrl.has(url)) byUrl.set(url, input);
     }
-    if (!byUrl.size) return { items, creditsLeft: null, signalhireCreditsLeft: null };
-
+    const left: Record<Provider, number | null> = { apollo: null, signalhire: null, prospeo: null };
     const urls = [...byUrl.keys()];
-    let done = new Map<string, ProfileOutcome>();
-    let creditsLeft: number | null = null;
-    let signalhireCreditsLeft: number | null = null;
-    // "both" works with whichever key is there.
-    const useSignalHire = source === "signalhire" || (source === "both" && (await this.signalhire.usable()));
-    const useApollo = source === "apollo" || (source === "both" && ((await this.apollo.usable()) || !useSignalHire));
-    if (useApollo) {
-      try {
-        ({ done, creditsLeft } = await this.ask("apollo", urls, byUrl, tag));
-      } catch (err) {
-        // Apollo's problem (key, limit…) must not stop SignalHire.
-        if (!useSignalHire || !(err instanceof AppError)) throw err;
-      }
-    }
-    if (useSignalHire) {
+    const done = new Map<string, ProfileOutcome>();
+    let problem: AppError | null = null;
+    for (const provider of urls.length ? await this.order(source) : []) {
       // Not for people who could not be saved: asking another provider would not change that.
+      if ([...done.values()].some((o) => o.status === "not_saved")) break;
       const missing = urls.filter((u) => {
         const o = done.get(u);
-        return !o || (o.status !== "not_saved" && !(isSaved(o) && o.person?.email));
+        return !o || !(isSaved(o) && o.person?.email);
       });
-      const outOfBalance = [...done.values()].some((o) => o.status === "not_saved");
-      if (missing.length && !outOfBalance) {
-        const sh = await this.ask("signalhire", missing, byUrl, tag);
-        signalhireCreditsLeft = sh.creditsLeft;
-        for (const [url, o] of sh.done) {
-          const before = done.get(url);
-          if (!before) done.set(url, o);
-          else if (isSaved(o)) done.set(url, isSaved(before) ? { ...o, status: before.status, person: { ...o.person!, email: o.person!.email ?? before.person?.email ?? null } } : o);
-          else if (!isSaved(before) && o.status === "not_saved") done.set(url, o);
-        }
+      if (!missing.length) break;
+      try {
+        const r = await this.ask(provider, missing, byUrl, tag);
+        left[provider] = r.creditsLeft;
+        for (const [url, o] of r.done) done.set(url, merge(done.get(url), o));
+      } catch (err) {
+        // One provider's problem (key, limit…) must not stop the others or lose what was found.
+        if (!(err instanceof AppError)) throw err;
+        problem = err;
       }
     }
+    if (problem && !done.size) throw problem;
     items.push(...done.values());
-    const order = new Map(given.map((g, i) => [g, i]));
-    items.sort((a, b) => order.get(a.input)! - order.get(b.input)!);
-    return { items, creditsLeft, signalhireCreditsLeft };
+    const position = new Map(given.map((g, i) => [g, i]));
+    items.sort((a, b) => position.get(a.input)! - position.get(b.input)!);
+    return { items, creditsLeft: left.apollo, signalhireCreditsLeft: left.signalhire, prospeoCreditsLeft: left.prospeo };
+  }
+
+  /** Who is asked, in which order. "all" works with whichever keys are there. */
+  private async order(source: LookupSource): Promise<Provider[]> {
+    if (source !== "all" && source !== "both") return [source];
+    const usable: Provider[] = [];
+    for (const p of PROVIDERS) if (await this.service(p).usable()) usable.push(p);
+    return usable.length ? usable : ["apollo"];
+  }
+
+  private service(p: Provider) {
+    return p === "apollo" ? this.apollo : p === "signalhire" ? this.signalhire : this.prospeo;
   }
 
   private async ask(provider: Provider, urls: string[], byUrl: Map<string, string>, tag: string | null) {
@@ -141,7 +155,7 @@ export class ProfileLookupService {
             websites: person.domain ? [{ url: person.domain, label: "Company" }] : [],
             experience: (person.experience ?? []).map((e) => ({ ...e, employmentType: null, location: null })),
             // The office number is the company's, so it is a note and not one of the person's phones.
-            notes: person.companyPhone ? `Company phone (Apollo): ${person.companyPhone}` : null,
+            notes: person.companyPhone ? `Company phone (${LABEL[provider]}): ${person.companyPhone}` : null,
             tag,
           },
           provider,
@@ -156,7 +170,7 @@ export class ProfileLookupService {
         return err instanceof AppError && err.statusCode === 402 ? message : null;
       }
     };
-    const res: { items: RevealOutcome[]; creditsLeft: number | null } = await (provider === "apollo" ? this.apollo.lookUpProfiles(urls, deliver) : this.signalhire.lookUpProfiles(urls, deliver));
+    const res: { items: RevealOutcome[]; creditsLeft: number | null } = await this.service(provider).lookUpProfiles(urls, deliver);
     const done = new Map<string, ProfileOutcome>();
     for (const o of res.items) {
       const s = saved.get(o.id);

@@ -18,6 +18,8 @@ import { Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
 import { HunterError, type FoundEmail, type HunterBalance, type HunterClient, type VerifiedEmail } from "./hunter.js";
 
+export type EmailProviderName = "hunter" | "snov" | "skrapp";
+export const EMAIL_PROVIDER_LABEL: Record<EmailProviderName, string> = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp" };
 export const CACHE_DAYS = 30;
 export const SAFETY_MARGIN = 0.1;
 export const MAX_DOMAIN_EMAILS = 5;
@@ -63,8 +65,8 @@ export class EnrichmentService {
     private readonly box: SecretBox,
     private readonly opts: {
       now?: () => Date;
-      /** Second provider (Snov.io) for name + website, used when Hunter cannot answer; null when it is not set up. */
-      fallback?: { usable: () => Promise<boolean>; findEmail: (fullName: string, domain: string) => Promise<LookupOutcome<FoundEmail>> };
+      /** Other providers (Snov.io, Skrapp) for name + website, asked in this order when Hunter cannot answer. */
+      fallbacks?: { provider: "snov" | "skrapp"; usable: () => Promise<boolean>; findEmail: (fullName: string, domain: string) => Promise<LookupOutcome<FoundEmail>> }[];
     } = {},
   ) {}
 
@@ -257,22 +259,37 @@ export class EnrichmentService {
 
   /**
    * A person's work email from their name and company (or their LinkedIn profile): Hunter, or
-   * Snov.io when Hunter has no key / is switched off / has no credits left and the website is known.
+   * Snov.io, then Skrapp, when Hunter has no key / is switched off / has no credits left and the
+   * website is known.
    */
-  async findEmail(q: { fullName: string; domain?: string | null; company?: string | null; linkedinUrl?: string | null }): Promise<LookupOutcome<FoundEmail> & { provider: "hunter" | "snov" }> {
-    const fb = this.opts.fallback;
+  async findEmail(q: { fullName: string; domain?: string | null; company?: string | null; linkedinUrl?: string | null }): Promise<LookupOutcome<FoundEmail> & { provider: EmailProviderName }> {
     const domain = cleanDomain(q.domain);
     const name = q.fullName.replace(/\s+/g, " ").trim();
-    const viaSnov = async () => (fb && domain && name.split(" ").length >= 2 && (await fb.usable()) ? { ...(await fb.findEmail(name, domain)), provider: "snov" as const } : null);
+    const viaOthers = async () => {
+      if (!domain || name.split(" ").length < 2) return null;
+      let problem: AppError | null = null;
+      for (const fb of this.opts.fallbacks ?? []) {
+        if (!(await fb.usable())) continue;
+        try {
+          return { ...(await fb.findEmail(name, domain)), provider: fb.provider };
+        } catch (err) {
+          // Its key, credits or limit: the next one may answer.
+          if (!(err instanceof AppError)) throw err;
+          problem ??= err;
+        }
+      }
+      if (problem) throw problem;
+      return null;
+    };
     if (!(await this.hunterUsable())) {
-      const r = await viaSnov();
+      const r = await viaOthers();
       if (r) return r;
     }
     try {
       return { ...(await this.hunterFindEmail(q)), provider: "hunter" };
     } catch (err) {
       if (err instanceof AppError && (err.code === "NO_CREDITS" || err.code === "HUNTER_DISABLED")) {
-        const r = await viaSnov();
+        const r = await viaOthers();
         if (r) return r;
       }
       throw err;

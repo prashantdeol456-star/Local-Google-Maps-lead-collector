@@ -62,6 +62,7 @@ export const TABLES = [
   "ApolloAccount",
   "SnovAccount",
   "SignalHireAccount",
+  "ProviderAccount",
   "EnrichLookup",
   "EnrichJob",
   "EnrichJobRow",

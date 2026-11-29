@@ -6,6 +6,7 @@ import { formatDate, formatRelative } from "../lib/format";
 import { setSearchParams, useSearchParams } from "../lib/router";
 import { EmailFinderBulk } from "./EmailFinderBulk";
 import { EmailFinderApollo } from "./EmailFinderApollo";
+import { ProviderKeyCard, useProviderStatus } from "./EmailFinderProvider";
 import { SnovCard, useSnovStatus } from "./EmailFinderSnov";
 
 // Email finder: your own Hunter API key for Contact Finder (find a person's work email, check an
@@ -80,12 +81,14 @@ function KeyCard({ status, onSaved }: { status: Status; onSaved: (s: Status) => 
   );
 }
 
+const BY = { hunter: "Hunter", snov: "Snov.io", skrapp: "Skrapp" };
+
 function TryIt({ onDone, hunter }: { onDone: () => void; hunter: boolean }) {
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [domain, setDomain] = useState("");
   const find = useMutation({
-    mutationFn: () => api<{ status: string; result: Found | null; creditsLeft: number | null; provider?: "hunter" | "snov" }>("/enrich/find-email", { method: "POST", body: { fullName: name, company: company || null, domain: domain || null } }),
+    mutationFn: () => api<{ status: string; result: Found | null; creditsLeft: number | null; provider?: keyof typeof BY }>("/enrich/find-email", { method: "POST", body: { fullName: name, company: company || null, domain: domain || null } }),
     onSettled: onDone,
   });
   const byDomain = useMutation({
@@ -95,7 +98,7 @@ function TryIt({ onDone, hunter }: { onDone: () => void; hunter: boolean }) {
   return (
     <div className="card space-y-3 p-4">
       <h2 className="font-semibold">Try it</h2>
-      <p className="text-sm text-slate-600 dark:text-slate-300">Contact Finder does the same from a LinkedIn profile or a website. Results come from Hunter, or Snov.io when Hunter cannot answer: check the confidence before you write.</p>
+      <p className="text-sm text-slate-600 dark:text-slate-300">Contact Finder does the same from a LinkedIn profile or a website. Results come from Hunter, or Snov.io / Skrapp when Hunter cannot answer: check the confidence before you write.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         <input className="input" placeholder="Person's full name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Full name" />
         <input className="input" placeholder="Company name" value={company} onChange={(e) => setCompany(e.target.value)} aria-label="Company name" />
@@ -115,11 +118,11 @@ function TryIt({ onDone, hunter }: { onDone: () => void; hunter: boolean }) {
           {find.data.result ? (
             <>
               <strong>{find.data.result.email}</strong> · confidence {find.data.result.score ?? "?"}% · {find.data.result.verification ?? "not checked"}
-              {` · by ${find.data.provider === "snov" ? "Snov.io" : "Hunter"}`}
+              {` · by ${BY[find.data.provider ?? "hunter"]}`}
               {find.data.status === "cached" && " · from an earlier lookup (no credit)"}
             </>
           ) : (
-            `${find.data.provider === "snov" ? "Snov.io" : "Hunter"} found no email for this person (no credit used).`
+            `${BY[find.data.provider ?? "hunter"]} found no email for this person (no credit used).`
           )}
         </p>
       )}
@@ -145,6 +148,8 @@ export function EmailFinderPage() {
   const refresh = useMutation({ mutationFn: () => api<Status>("/enrich/refresh", { method: "POST" }), onSuccess: (s) => client.setQueryData(["enrich"], s) });
   const s = status.data;
   const snov = useSnovStatus().data;
+  const skrapp = useProviderStatus("skrapp").data;
+  const skrappReady = !!skrapp?.configured && skrapp.status !== "disabled";
   const snovReady = !!snov?.configured && snov.status !== "disabled";
   return (
     <>
@@ -180,7 +185,7 @@ export function EmailFinderPage() {
       </nav>
       {status.isPending && tab !== "apollo" && <Spinner />}
       {tab === "apollo" && <EmailFinderApollo />}
-      {s && tab === "bulk" && <EmailFinderBulk hunterReady={(s.configured && s.status !== "disabled") || snovReady} creditsLeft={s.credits?.left ?? snov?.credits?.left ?? null} />}
+      {s && tab === "bulk" && <EmailFinderBulk hunterReady={(s.configured && s.status !== "disabled") || snovReady || skrappReady} creditsLeft={s.credits?.left ?? (snovReady ? snov?.credits?.left : skrapp?.credits?.left) ?? null} />}
       {status.error && tab !== "apollo" && <ErrorBox error={status.error} />}
       {refresh.error && <ErrorBox error={refresh.error} />}
       {s && tab === "key" && (
@@ -196,7 +201,10 @@ export function EmailFinderPage() {
           {s.exhaustedUntil && <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">Credits are used up: lookups start again on {formatDate(s.exhaustedUntil)}.</p>}
           <KeyCard status={s} onSaved={(next) => client.setQueryData(["enrich"], next)} />
           <SnovCard />
-          {((s.configured && s.status !== "disabled") || snovReady) && <TryIt hunter={s.configured && s.status !== "disabled"} onDone={() => void client.invalidateQueries({ queryKey: ["enrich"], refetchType: "all" }).then(() => client.invalidateQueries({ queryKey: ["snov"] }))} />}
+          <ProviderKeyCard name="skrapp" label="Skrapp">
+            The third email finder: used when Hunter and Snov.io cannot answer, for a name plus the company's website. In Skrapp open Integrations → API key, copy it and paste it here. 1 credit per email found.
+          </ProviderKeyCard>
+          {((s.configured && s.status !== "disabled") || snovReady || skrappReady) && <TryIt hunter={s.configured && s.status !== "disabled"} onDone={() => void client.invalidateQueries({ queryKey: ["enrich"], refetchType: "all" }).then(() => client.invalidateQueries({ queryKey: ["snov"] })).then(() => client.invalidateQueries({ queryKey: ["provider"] }))} />}
           <div className="card">
             <h2 className="border-b border-slate-200 p-4 font-semibold dark:border-slate-800">Recent lookups</h2>
             {s.recent.length === 0 ? (

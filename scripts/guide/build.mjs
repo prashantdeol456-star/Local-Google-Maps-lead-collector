@@ -187,6 +187,7 @@ async function seed() {
   seedApollo(users[0].id);
   seedSnov(users[0].id);
   seedSignalHire(users[0].id);
+  seedProviders(users[0].id);
 
   // Billing: demo Razorpay test keys (not real; the throw-away database is deleted afterwards) and a manual credit
   await j("PUT", "/api/platform-integrations/razorpay", { keyId: "rzp_test_GuideDemo01", keySecret: "guide-demo-not-a-real-secret", webhookSecret: "guide-demo-webhook" }, sa);
@@ -319,7 +320,17 @@ function seedBulkJob(ownerId) {
   db.close();
 }
 
-/** Demo Snov.io credentials (never used: only the card is shown). */
+/** Demo Prospeo and Skrapp keys (never used: only the cards are shown). */
+function seedProviders(ownerId) {
+  const db = new DatabaseSync(DB_FILE);
+  const now = new Date().toISOString().replace("Z", "+00:00");
+  for (const [provider, hint, left, peak] of [["prospeo", "…7Kd2", 71, 75], ["skrapp", "…p0Rw", 46, 50]]) {
+    db.prepare(`INSERT INTO "ProviderAccount" ("id","provider","keyEnc","keyHint","status","credits","creditsPeak","checkedAt","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?)`).run(`${provider}:${ownerId}`, provider, "demo", hint, "ok", left, peak, now, now, now);
+  }
+  db.close();
+}
+
+/** Demo SignalHire and Snov.io credentials (never used: only the cards are shown). */
 function seedSignalHire(ownerId) {
   const db = new DatabaseSync(DB_FILE);
   const now = new Date().toISOString().replace("Z", "+00:00");
@@ -350,7 +361,7 @@ const PROFILE_DEMO = {
   items: [
     { input: "https://www.linkedin.com/in/ravi-kumar-demo", profileUrl: "https://www.linkedin.com/in/ravi-kumar-demo", status: "new", cached: false, leadId: "d1", person: { name: "Ravi Kumar", title: "Purchase Head", company: "Nimbus Retail", email: "ravi@nimbusretail.example.in", emailStatus: "verified", linkedinUrl: null, phones: [] }, provider: "apollo" },
     { input: "https://www.linkedin.com/in/neha-ops-demo", profileUrl: "https://www.linkedin.com/in/neha-ops-demo", status: "updated", cached: false, leadId: "d2", person: { name: "Neha Singh", title: "Operations Head", company: "City Care Hospital", email: "neha.singh@citycare.example.in", emailStatus: "high confidence", linkedinUrl: null, phones: ["+91 522 400 0000"] }, provider: "signalhire" },
-    { input: "https://www.linkedin.com/in/unknown-demo", profileUrl: "https://www.linkedin.com/in/unknown-demo", status: "not_found", cached: false, leadId: null, person: null, provider: "signalhire" },
+    { input: "https://www.linkedin.com/in/meera-nair-demo", profileUrl: "https://www.linkedin.com/in/meera-nair-demo", status: "new", cached: false, leadId: "d3", person: { name: "Meera Nair", title: "Purchase Manager", company: "Lotus Foods", email: "meera@lotusfoods.example.in", emailStatus: "verified", linkedinUrl: null, phones: [] }, provider: "prospeo" },
   ],
 };
 

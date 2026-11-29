@@ -1602,6 +1602,28 @@ model SignalHireAccount {
   updatedAt    DateTime  @updatedAt
 }
 
+/// The owner's own API key of a lookup provider (Prospeo: profile link; Skrapp: third email finder).
+model ProviderAccount {
+  /// "<provider>:<owner's user id>" ("default" outside a user's scope)
+  id           String    @id
+  /// prospeo | skrapp
+  provider     String
+  /// Encrypted API key
+  keyEnc       String
+  keyHint      String
+  /// ok | disabled
+  status       String    @default("ok")
+  statusReason String?
+  /// Credits left, as the provider last said
+  credits      Float?
+  /// Most credits seen (the 10 % safety margin is taken from it)
+  creditsPeak  Float?
+  renewsAt     DateTime?
+  checkedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
 /// The owner's own Snov.io API credentials: the second email finder, used when Hunter cannot answer.
 model SnovAccount {
   /// The owner's user id ("default" outside a user's scope)
