@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Contact, ValueSource } from "../core/contacts";
 import { contactsToCsv } from "../core/contacts";
-import type { EnrichResult, EnrichStatus, PanelRequest, Response, SendResult, TabInfo } from "../messages";
+import type { EnrichResult, EnrichStatus, PanelRequest, PlatformLead, Response, SendResult, TabInfo } from "../messages";
 import type { Sighting } from "../core/contacts";
 import type { BackendStatus } from "../storage/auth";
 import type { Settings } from "../storage/contacts";
@@ -46,7 +46,7 @@ function Copy({ value }: { value: string }) {
 
 type Shown = { value: string; how: string; score?: number | null; verified?: string | null };
 
-function Values({ title, items, onCheck }: { title: string; items: Shown[]; onCheck?: (value: string) => Promise<void> }) {
+function Values({ title, items, onCheck, none = "None on this page." }: { title: string; items: Shown[]; onCheck?: (value: string) => Promise<void>; none?: string }) {
   const [checking, setChecking] = useState<string | null>(null);
   return (
     <div className="field">
@@ -54,7 +54,7 @@ function Values({ title, items, onCheck }: { title: string; items: Shown[]; onCh
         {title} ({items.length})
       </span>
       {items.length === 0 ? (
-        <p className="hint">None on this page.</p>
+        <p className="hint">{none}</p>
       ) : (
         <ul className="values">
           {items.map((v) => (
@@ -89,6 +89,55 @@ function Values({ title, items, onCheck }: { title: string; items: Shown[]; onCh
 }
 
 // ---- This page ----
+
+/** What your Lead Platform already has for this LinkedIn profile. */
+function PlatformBox({ profileUrl, loggedIn }: { profileUrl: string; loggedIn: boolean }) {
+  const [lead, setLead] = useState<PlatformLead | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    let current = true;
+    setLead(undefined);
+    setError(null);
+    void send<PlatformLead | null>({ type: "CF_PLATFORM_LEAD", profileUrl }).then((r) => {
+      if (!current) return;
+      if (r.ok) setLead(r.data);
+      else setError(r.error);
+    });
+    return () => {
+      current = false;
+    };
+  }, [profileUrl, loggedIn, round]);
+
+  if (!loggedIn) return <p className="msg msg--warn">Your Lead Platform may already have this person: log in under Settings to see the saved email and phone here.</p>;
+  if (error)
+    return (
+      <div className="msg msg--error">
+        Lead Platform: {error}{" "}
+        <button className="btn btn--ghost" style={{ padding: "2px 6px" }} onClick={() => setRound((n) => n + 1)}>
+          Try again
+        </button>
+      </div>
+    );
+  if (lead === undefined) return <p className="hint">Looking in your Lead Platform…</p>;
+  if (!lead) return <p className="hint">Not in your Lead Platform (LinkedIn Leads) yet.</p>;
+  const shown = (list: string[]) => list.map((value) => ({ value, how: "Lead Platform" }));
+  return (
+    <div className="field platform">
+      <span>In your Lead Platform ✓</span>
+      <Values title="Saved emails" items={shown(lead.emails)} none="No email saved." />
+      <Values title="Saved phones" items={shown(lead.phones)} none="No phone saved." />
+      {lead.websites.length > 0 && <Values title="Saved websites" items={shown(lead.websites)} />}
+      {lead.tag && <small className="hint">Tag: {lead.tag}</small>}
+      {lead.notes && <small className="hint">Notes: {lead.notes}</small>}
+      <a className="hint" href={lead.adminUrl} target="_blank" rel="noreferrer">
+        Open in Lead Platform
+      </a>
+    </div>
+  );
+}
 
 /** Hunter through the platform: a person's work email, or emails at the site's domain. */
 function HunterBox({ s, saved, loggedIn, onDone }: { s: Sighting; saved: Contact | null; loggedIn: boolean; onDone: () => void }) {
@@ -253,6 +302,7 @@ function ThisPage({ settings, loggedIn }: { settings: Settings | null; loggedIn:
 
       <Values title="Emails" items={emails} onCheck={loggedIn ? check : undefined} />
       <Values title="Phones" items={s.findings.phones} />
+      {isProfile && s.linkedinUrl && <PlatformBox key={`lead:${s.id}`} profileUrl={s.linkedinUrl} loggedIn={loggedIn} />}
       <HunterBox key={s.id} s={s} saved={info.saved} loggedIn={loggedIn} onDone={() => void refresh()} />
 
       {isProfile && info.reading?.contactInfoUrl && (

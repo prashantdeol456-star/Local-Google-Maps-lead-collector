@@ -16,6 +16,7 @@ export type PanelRequest =
   | { type: "CF_SETTINGS" }
   | { type: "CF_SET_SETTINGS"; patch: Partial<Settings> }
   | { type: "CF_SEND"; ids: string[]; listName: string | null }
+  | { type: "CF_PLATFORM_LEAD"; profileUrl: string }
   | { type: "CF_ENRICH_STATUS" }
   | { type: "CF_FIND_EMAIL"; sighting: Sighting; domain: string | null }
   | { type: "CF_DOMAIN_EMAILS"; sighting: Sighting; domain: string }
@@ -39,6 +40,19 @@ export interface SendResult {
   sent: number;
   created: number;
   updated: number;
+}
+
+/** What the Lead Platform already has for the open LinkedIn profile. */
+export interface PlatformLead {
+  id: string;
+  emails: string[];
+  phones: string[];
+  websites: string[];
+  company: string | null;
+  tag: string | null;
+  notes: string | null;
+  /** Its page in the admin panel */
+  adminUrl: string;
 }
 
 /** The platform's Email finder status (GET /api/enrich/status), as far as the panel needs it. */

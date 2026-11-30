@@ -3,7 +3,8 @@
 // toolbar icon, and sends chosen contacts to the Lead Platform (Contacts → upload).
 //
 // Sites other than LinkedIn are read only after you allow it (all sites, or one site from the
-// panel). Nothing is sent anywhere until you press "Send to Lead Platform".
+// panel). Contacts are sent only when you press "Send to Lead Platform". When you are logged in, the
+// panel asks your own platform (by the profile's link) what it already has for the profile you opened.
 
 import { contactsToPlatformCsv, hasSomething, type Sighting } from "../core/contacts";
 import { findContacts, htmlToParts, siteKey } from "../core/find";
@@ -13,6 +14,7 @@ import { loadAuthState } from "../storage/auth";
 import { deleteContacts, loadContacts, loadSettings, markSent, saveSettings, saveSighting } from "../storage/contacts";
 import { apiRequest } from "./apiClient";
 import { checkBackend, login, logout } from "./backendSession";
+import { findPlatformLead } from "./platformLead";
 
 const PAGE_FETCH_TIMEOUT_MS = 8_000;
 const MAX_PAGE_BYTES = 1_500_000;
@@ -294,6 +296,11 @@ async function handle(req: PanelRequest): Promise<unknown> {
       return saveSettings(req.patch);
     case "CF_SEND":
       return sendToPlatform(req.ids, req.listName);
+    case "CF_PLATFORM_LEAD": {
+      const auth = await loadAuthState();
+      if (!auth.token) throw new Error("Log in to your Lead Platform first (Settings)");
+      return findPlatformLead({ baseUrl: auth.backendUrl, token: auth.token }, auth.admin?.id ?? null, req.profileUrl);
+    }
     case "CF_ENRICH_STATUS":
       return platform<EnrichStatus>("/api/enrich/status");
     case "CF_FIND_EMAIL":

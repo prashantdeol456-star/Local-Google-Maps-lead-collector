@@ -160,9 +160,14 @@ export class ApolloService {
     }
   }
 
-  private userError(err: unknown) {
+  private userError(err: unknown, step: "key" | "details" = "key") {
     if (!(err instanceof ApolloError)) return err;
     if (err.status === 401) return Errors.badRequest("Apollo does not accept this key: copy it again from Apollo → Settings → Integrations → API");
+    // The credits were read with this key just before, so the key itself works: only the details are refused.
+    if (err.status === 403 && step === "details")
+      return Errors.badRequest(
+        `Your Apollo key works, but Apollo refused People Enrichment (no credit used). Either the key was made without People Enrichment (make a new key with it, or a master key, and save it again), or the Apollo account is a free one not registered with a work email or not eligible. ${err.message.slice(0, 200)}`,
+      );
     if (err.status === 403)
       return Errors.badRequest(
         "Apollo refused: the key must allow People API Search, People Enrichment and View Credit Usage Stats (or be a master key), and free Apollo accounts must be registered with a work email",
@@ -298,7 +303,7 @@ export class ApolloService {
           });
           if (!unknown) free += 1;
           await this.failed(acc.id, err);
-          const e = this.userError(err);
+          const e = this.userError(err, "details");
           const msg = e instanceof Error ? e.message : message;
           out.push({ id, status: "failed", person: null, error: msg });
           // A bad key, missing permission or rate limit stops the rest of the batch.

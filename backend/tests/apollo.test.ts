@@ -26,6 +26,7 @@ const fakeApollo = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (url.pathname.endsWith("/people/match")) {
+    if (key === "NOMATCH000000000000000") return json({ error: "api/v1/people/match is not accessible with this api_key" }, 403);
     const id = url.searchParams.get("id");
     const li = url.searchParams.get("linkedin_url");
     if (li) {
@@ -198,6 +199,18 @@ describe("LinkedIn Leads: details by profile link", () => {
     const sheet = "Name,Profile\nRavi,https://www.linkedin.com/in/ravi-kumar\nX,see linkedin.com/in/x-y-1 and https://in.linkedin.com/in/ravi-kumar/\n";
     expect((await req("POST", "/api/linkedin/profile-links", { fileName: "a.csv", data: Buffer.from(sheet).toString("base64") })).json()).toEqual({ links: ["https://www.linkedin.com/in/ravi-kumar", "https://www.linkedin.com/in/x-y-1"], total: 2 });
     expect((await req("POST", "/api/linkedin/profile-links", { fileName: "a.csv", data: Buffer.from("Name\nRavi\n").toString("base64") })).statusCode).toBe(400);
+  });
+
+  it("says why when Apollo refuses the details although the key works", async () => {
+    const d = await customer("ap_nomatch");
+    const req = (method: "POST" | "PUT", url: string, payload: object) => t.app.inject({ method, url, headers: d.session, payload });
+    expect((await req("PUT", "/api/enrich/apollo/key", { key: "NOMATCH000000000000000" })).statusCode).toBe(200);
+    const res = await req("POST", "/api/linkedin/profile-lookup", { links: ["https://www.linkedin.com/in/ravi-kumar"], source: "apollo" });
+    const item = (res.json().items as { status: string; error: string }[])[0]!;
+    expect(item.status).toBe("failed");
+    expect(item.error).toContain("refused People Enrichment");
+    expect(item.error).toContain("not accessible with this api_key");
+    expect((await t.app.inject({ method: "GET", url: "/api/enrich/apollo/status", headers: d.session })).json().credits.held).toBe(0);
   });
 
   it("stops at the credit margin, and stops paying Apollo when the platform balance is used up", async () => {
