@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { EmptyState, ErrorBox, Spinner, StatCard } from "../components/ui";
+import { ApolloAccountSelect, ApolloAutoList, SaveAsAuto } from "./ApolloAuto";
 import { KeySlots, type SlotKey } from "./KeySlots";
 import { ProviderKeyCard } from "./EmailFinderProvider";
 import { SignalHireCard } from "./EmailFinderSignalHire";
@@ -133,23 +134,19 @@ export function EmailFinderApollo() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [listName, setListName] = useState("");
   const [got, setGot] = useState<Record<string, Revealed | false>>({});
+  const filters = () => ({
+    titles: lines(titles.replace(/,/g, ";")),
+    seniorities,
+    [placeOf === "company" ? "organizationLocations" : "personLocations"]: lines(place),
+    domains: lines(domains.replace(/[,\s]+/g, ";")),
+    employeeRanges: size ? [size] : [],
+    emailStatuses,
+    industries,
+    exactTitles,
+    keywords: keywords.trim() || null,
+  });
   const search = useMutation({
-    mutationFn: (page: number) =>
-      api<SearchResult>("/enrich/apollo/search", {
-        method: "POST",
-        body: {
-          titles: lines(titles.replace(/,/g, ";")),
-          seniorities,
-          [placeOf === "company" ? "organizationLocations" : "personLocations"]: lines(place),
-          domains: lines(domains.replace(/[,\s]+/g, ";")),
-          employeeRanges: size ? [size] : [],
-          emailStatuses,
-          industries,
-          exactTitles,
-          keywords: keywords.trim() || null,
-          page,
-        },
-      }),
+    mutationFn: (page: number) => api<SearchResult>("/enrich/apollo/search", { method: "POST", body: { ...filters(), page } }),
   });
   const reveal = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -176,7 +173,12 @@ export function EmailFinderApollo() {
   const toContacts = useMutation({
     mutationFn: (ids: string[]) => api<{ sent: number }>("/enrich/apollo/to-contacts", { method: "POST", body: { ids, listName: listName.trim() || null } }),
   });
+  const [saveSlot, setSaveSlot] = useState<number | null>(null);
+  const toApollo = useMutation({
+    mutationFn: (v: { ids: string[]; slot: number }) => api<{ created: number; existing: number }>("/enrich/apollo/save-to-apollo", { method: "POST", body: { ...v, listName: listName.trim() || null } }),
+  });
   const s = status.data;
+  const apolloSlot = s?.keys.some((k) => k.slot === saveSlot) ? saveSlot! : (s?.keys[0]?.slot ?? 1);
   const data = search.data && { ...search.data, people: search.data.people.map((p) => (p.id in got ? { ...p, revealed: got[p.id]! } : p)) };
   // On this page, and fetched on the other pages of this search.
   const revealedIds = [...new Set([...(data?.people ?? []).filter((p) => p.revealed).map((p) => p.id), ...Object.keys(got).filter((id) => got[id])])];
@@ -214,6 +216,7 @@ export function EmailFinderApollo() {
         </div>
       )}
       {refresh.error && <ErrorBox error={refresh.error} />}
+      <ApolloAutoList />
       {s.configured && s.status !== "disabled" && (
         <form
           className="card space-y-3 p-4"
@@ -298,6 +301,7 @@ export function EmailFinderApollo() {
             {search.isPending ? "Searching…" : "Search Apollo (free)"}
           </button>
           {search.error && <ErrorBox error={search.error} />}
+          <SaveAsAuto filters={filters} keys={s.keys} />
         </form>
       )}
       {data && (
@@ -412,12 +416,22 @@ export function EmailFinderApollo() {
             <button className="btn" disabled={toContacts.isPending || revealedIds.length === 0} onClick={() => toContacts.mutate(revealedIds)}>
               Add {revealedIds.length} revealed to Contacts
             </button>
+            <ApolloAccountSelect keys={s.keys} value={apolloSlot} onChange={setSaveSlot} />
+            <button className="btn" disabled={toApollo.isPending || revealedIds.length === 0} onClick={() => toApollo.mutate({ ids: revealedIds, slot: apolloSlot })} title="Adds them as contacts in your Apollo account, under the list name. No credit.">
+              {toApollo.isPending ? "Saving…" : `Save ${revealedIds.length} to Apollo`}
+            </button>
             <a className="btn" href={withViewOwner("/api/enrich/apollo/export.csv")} download title="Everyone whose details you got from Apollo">
               ⬇ Export CSV
             </a>
           </div>
           {toContacts.data && <p className="px-4 pb-4 text-sm text-green-700 dark:text-green-400">{toContacts.data.sent} people sent to Contacts.</p>}
           {toContacts.error && <ErrorBox error={toContacts.error} />}
+          {toApollo.data && (
+            <p className="px-4 pb-4 text-sm text-green-700 dark:text-green-400">
+              {toApollo.data.created} saved in your Apollo account{toApollo.data.existing ? `, ${toApollo.data.existing} were there already` : ""}.
+            </p>
+          )}
+          {toApollo.error && <ErrorBox error={toApollo.error} />}
         </div>
       )}
     </div>

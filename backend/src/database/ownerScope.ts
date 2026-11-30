@@ -53,6 +53,7 @@ export const OWNED_MODELS = new Set([
   "SocialEngagement",
   // Email finder (Contact Finder)
   "EnrichLookup",
+  "ApolloAutoFetch",
   "EnrichJob",
   "EnrichJobRow",
   // Marketplace leads

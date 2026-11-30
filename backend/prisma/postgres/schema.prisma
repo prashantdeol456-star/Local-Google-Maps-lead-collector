@@ -1624,6 +1624,33 @@ model ProviderAccount {
   updatedAt    DateTime  @updatedAt
 }
 
+/// A saved Apollo people search the server fetches by itself, a number of people a day.
+model ApolloAutoFetch {
+  id           String    @id @default(cuid())
+  ownerId      String?
+  name         String
+  /// JSON search filters
+  filters      String
+  dailyLimit   Int       @default(25)
+  enabled      Boolean   @default(true)
+  /// Also add the people to the Apollo account of key `apolloSlot`
+  saveToApollo Boolean   @default(false)
+  apolloSlot   Int       @default(1)
+  nextPage     Int       @default(1)
+  /// Day (platform time zone) that `fetchedToday` counts
+  day          String?
+  fetchedToday Int       @default(0)
+  totalFetched Int       @default(0)
+  /// Nothing more to do on this day
+  doneDay      String?
+  lastRunAt    DateTime?
+  lastNote     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([ownerId])
+}
+
 /// The owner's own Snov.io API credentials: the second email finder, used when Hunter cannot answer.
 model SnovAccount {
   /// The owner's user id ("default" outside a user's scope)

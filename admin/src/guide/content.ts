@@ -311,6 +311,18 @@ export const GUIDE: GuideSection[] = [
     notes: ["Only work emails are fetched. Personal emails and mobile numbers are never asked for (they cost much more and are personal data)."],
   },
   {
+    id: "apollo-auto",
+    title: "Apollo: daily auto-fetch and “Save to Apollo”",
+    audience: "all",
+    image: img("37-apollo-auto", "Email finder → Apollo people search: a saved search the server fetches every day"),
+    intro: "Lets the server fetch people from a saved Apollo search by itself, and puts the people you got into your own Apollo account. It uses Apollo's official API with your keys; nothing is read from Apollo's website and no extension is needed.",
+    steps: [
+      "“Save to Apollo” adds the revealed people to your own Apollo account as contacts, under the list name (no credit; ones already there are left as they are). With several keys choose which account. The key needs “contacts bulk create” or must be a master key.",
+      "Daily auto-fetch: set the filters, then under “Fetch these people every day” give a name and how many people a day (up to 200) and press “Start daily fetch”. The server fetches new people with an email by itself, a batch every few minutes, puts them in Contacts under that name and, if ticked, in your Apollo account. Each person costs 1 credit; it stops for the day at your number or when credits end. “Fetch now”, “Pause” and “Delete” are on the card; up to 5 saved searches.",
+    ],
+    notes: ["Daily auto-fetch works only while the website is awake. On Render's free plan the site sleeps after some minutes without visitors; a paid web plan keeps it fetching all day.", "It spends your Apollo credits without asking each time: choose the number a day to match your credits."],
+  },
+  {
     id: "contacts",
     title: "Contacts (Sheets)",
     audience: "all",
@@ -634,6 +646,7 @@ export const GUIDE: GuideSection[] = [
         ["GetProspect: work email by profile link, and the fourth email finder", "Done", "Uses each customer's own GetProspect key."],
         ["Lusha: work email by profile link", "Done", "Uses each customer's own Lusha key; read Lusha's terms first."],
         ["Up to 5 keys per provider (several paid accounts), switching to the next key when credits end", "Done", "Not for Hunter (one account per person). Add only accounts of your own and keep to each provider's terms."],
+        ["Apollo: save people to your Apollo account, and a daily auto-fetch of saved searches (official API)", "Done", "Free hosting sleeps when idle: a paid web service plan is needed for fetching round the clock."],
         ["ContactOut", "Waiting", "A live ContactOut API key (Team plan): the sample key returns made-up people only."],
         ["B2B phase 3: Snov.io as the second email finder when Hunter cannot answer", "Done", "Each customer adds Snov.io API credentials (free plans must ask Snov for API access)."],
         ["Grotal collection (Maps extension v0.4.0, Grotal Leads page)", "Done", "Customers re-download the Maps extension."],

@@ -83,6 +83,8 @@ import { SnovClient } from "./services/enrich/snov.js";
 import { SnovService } from "./services/enrich/snovService.js";
 import { ApolloService } from "./services/enrich/apolloService.js";
 import { BulkEnrichService } from "./services/enrich/bulkEnrich.js";
+import { ApolloAutoWorker } from "./jobs/apolloAutoWorker.js";
+import { ApolloAutoService } from "./services/enrich/apolloAuto.js";
 import { EnrichWorker } from "./jobs/enrichWorker.js";
 import { UnifiedInboxService } from "./services/inbox/unifiedInbox.js";
 import { ChatContactsService } from "./services/inbox/chatContacts.js";
@@ -358,10 +360,12 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   const apollo = new ApolloService(db, new ApolloClient(apolloFetch ?? fetch), new SecretBox(config.sessionSecret, "apollo-keys"), {
     importContacts: (fileName, data, listName) => contacts.importSheet(fileName, data, listName),
   });
+  const apolloAuto = new ApolloAutoService(db, apollo, { timeZone: config.timeZone });
+  const apolloAutoWorker = new ApolloAutoWorker(apolloAuto, { log: (msg) => app.log.warn(msg) });
   const signalhire = new SignalHireService(db, new SignalHireClient(signalhireFetch ?? fetch), new SecretBox(config.sessionSecret, "signalhire-keys"));
   const prospeo = new ProspeoService(db, new ProspeoClient(prospeoFetch ?? fetch), new SecretBox(config.sessionSecret, "prospeo-keys"), prospeoFetch ? { spacingMs: 1 } : {});
   await app.register(linkedinRoutes, { linkedin, profiles: new ProfileLookupService(apollo, signalhire, { prospeo, getprospect, lusha }, linkedin), timeZone: config.timeZone });
-  await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, apollo, snov, signalhire, providers: { prospeo, skrapp, getprospect, lusha } });
+  await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, auto: apolloAuto, apollo, snov, signalhire, providers: { prospeo, skrapp, getprospect, lusha } });
   await app.register(messageRoutes, { unified: new UnifiedInboxService({ whatsapp: waChats, inbox }), contacts: new ChatContactsService(db) });
   await app.register(engagementWebhookRoutes, { engagement });
   await app.register(whatsappWebhookRoutes, { provider: waProvider, onEvents: (events) => waTracking.handle(events) });
@@ -381,6 +385,8 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   app.decorate("engagement", engagement);
   app.decorate("enrichWorker", enrichWorker);
   app.decorate("bulkEnrich", bulkEnrich);
+  app.decorate("apolloAutoWorker", apolloAutoWorker);
+  app.decorate("apolloAuto", apolloAuto);
   app.decorate("webhookWorker", webhookWorker);
   app.decorate("maintenance", maintenance);
   app.decorate("justdialWorker", justdialWorker);
@@ -388,7 +394,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
     integrations.stop();
     maintenance.stop();
     justdialWorker.stop();
-    await Promise.all([emailWorker.stop(), whatsappWorker.stop(), webhookWorker.stop(), inboxWorker.stop(), engagementWorker.stop(), enrichWorker.stop()]);
+    await Promise.all([emailWorker.stop(), whatsappWorker.stop(), webhookWorker.stop(), inboxWorker.stop(), engagementWorker.stop(), enrichWorker.stop(), apolloAutoWorker.stop()]);
   });
   return app;
 }
@@ -403,6 +409,8 @@ declare module "fastify" {
     engagementWorker: EngagementWorker;
     engagement: EngagementService;
     enrichWorker: EnrichWorker;
+    apolloAutoWorker: ApolloAutoWorker;
+    apolloAuto: ApolloAutoService;
     bulkEnrich: BulkEnrichService;
     justdialWorker: JustdialWorker;
     webhookWorker: WebhookWorker;

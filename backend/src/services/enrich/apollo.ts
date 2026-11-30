@@ -7,9 +7,13 @@
 //                      returned (work email only; personal emails and phones are never asked for).
 //                      ?linkedin_url=… instead of id: the person behind a LinkedIn profile link
 //                      (from Apollo's own database; LinkedIn itself is never opened).
+//   Bulk create        POST /api/v1/contacts/bulk_create    0 credits; adds contacts to the key's own
+//                      Apollo account (up to 100; existing ones are left as they are). Needs the
+//                      key permission contacts/bulk_create or a master key.
 //   Credit usage       POST /api/v1/usage_stats/credit_usage_stats  0 credits; lead_credit pays
 //                      for email reveals.
-// Apollo API keys are limited to the endpoints ticked when the key is made: these three are needed.
+// Apollo API keys are limited to the endpoints ticked when the key is made: search, enrichment and
+// usage are needed; bulk create contacts only for "Save to Apollo".
 
 export const APOLLO_BASE = "https://api.apollo.io/api/v1";
 
@@ -115,12 +119,12 @@ const domainOf = (o: Record<string, unknown> | undefined) => str(o?.primary_doma
 export class ApolloClient {
   constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
-  private async post<T>(key: string, path: string, params: [string, string][] = []): Promise<T> {
+  private async post<T>(key: string, path: string, params: [string, string][] = [], json: object = {}): Promise<T> {
     const url = new URL(`${APOLLO_BASE}/${path}`);
     for (const [k, v] of params) url.searchParams.append(k, v);
     let res: Response;
     try {
-      res = await this.fetchImpl(url, { method: "POST", headers: { "x-api-key": key, "Content-Type": "application/json", Accept: "application/json", "Cache-Control": "no-cache" }, body: "{}", signal: AbortSignal.timeout(25_000) });
+      res = await this.fetchImpl(url, { method: "POST", headers: { "x-api-key": key, "Content-Type": "application/json", Accept: "application/json", "Cache-Control": "no-cache" }, body: JSON.stringify(json), signal: AbortSignal.timeout(25_000) });
     } catch {
       throw new ApolloError("Apollo did not answer in time", 0);
     }
@@ -177,6 +181,26 @@ export class ApolloClient {
       })
       .filter((p): p is ApolloPerson => !!p);
     return { total: body.total_entries ?? people.length, people };
+  }
+
+  /** Adds people to the Apollo account of this key; ones already there are not changed. */
+  async createContacts(key: string, people: RevealedPerson[], label: string): Promise<{ created: number; existing: number }> {
+    const contacts = people.map((p) => {
+      const [first, ...rest] = p.name.split(/\s+/);
+      const fields = {
+        first_name: first,
+        last_name: rest.join(" "),
+        email: p.email,
+        title: p.title,
+        organization_name: p.company,
+        linkedin_url: p.linkedinUrl,
+        present_raw_address: [p.city, p.state, p.country].filter(Boolean).join(", "),
+      };
+      // Empty values are left out.
+      return Object.fromEntries(Object.entries(fields).filter(([, v]) => !!v));
+    });
+    const body = await this.post<{ created_contacts?: unknown[]; existing_contacts?: unknown[] }>(key, "contacts/bulk_create", [], { contacts, append_label_names: [label], run_dedupe: true });
+    return { created: body.created_contacts?.length ?? 0, existing: body.existing_contacts?.length ?? 0 };
   }
 
   /** One person's full name and work email (1 credit when Apollo returns them). */

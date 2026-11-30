@@ -188,6 +188,7 @@ async function seed() {
   seedSnov(users[0].id);
   seedSignalHire(users[0].id);
   seedProviders(users[0].id);
+  seedApolloAuto(users[0].id);
 
   // Billing: demo Razorpay test keys (not real; the throw-away database is deleted afterwards) and a manual credit
   await j("PUT", "/api/platform-integrations/razorpay", { keyId: "rzp_test_GuideDemo01", keySecret: "guide-demo-not-a-real-secret", webhookSecret: "guide-demo-webhook" }, sa);
@@ -317,6 +318,15 @@ function seedBulkJob(ownerId) {
       JSON.stringify(emails.map(([value, source]) => ({ value, source }))), JSON.stringify(phones.map(([value, source]) => ({ value, source }))), note, now,
     );
   });
+  db.close();
+}
+
+/** A demo daily auto-fetch (paused, so nothing is asked of Apollo). */
+function seedApolloAuto(ownerId) {
+  const db = new DatabaseSync(DB_FILE);
+  const now = new Date().toISOString().replace("Z", "+00:00");
+  db.prepare(`INSERT INTO "ApolloAutoFetch" ("id","ownerId","name","filters","dailyLimit","enabled","saveToApollo","totalFetched","lastRunAt","lastNote","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    "demo-auto", ownerId, "HR Managers Noida", JSON.stringify({ titles: ["HR Manager"], organizationLocations: ["Noida, India"] }), 25, 0, 1, 75, now, "25 fetched, 23 with email · 23 saved in Apollo", now, now);
   db.close();
 }
 
@@ -502,6 +512,10 @@ async function shoot(page) {
     await page.click('input[aria-label="Select Pooja"]');
     await page.click('input[aria-label="Select Vikas"]');
     await page.evaluate(() => document.querySelector("table")?.closest(".card")?.scrollIntoView({ block: "start" }));
+  });
+  await shot("37-apollo-auto", "/admin/email-finder?tab=apollo", async () => {
+    await pause(800);
+    await page.evaluate(() => [...document.querySelectorAll("h2")].find((h) => h.textContent === "Daily auto-fetch")?.closest(".card")?.scrollIntoView({ block: "start" }));
   });
   page.off("request", apolloDemo);
   await page.setRequestInterception(false);

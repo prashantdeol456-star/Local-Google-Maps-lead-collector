@@ -5,6 +5,7 @@ import type { ApolloService } from "../../services/enrich/apolloService.js";
 import type { SignalHireService } from "../../services/enrich/signalhireService.js";
 import type { CreditProvider } from "../../services/enrich/creditProvider.js";
 import type { SnovService } from "../../services/enrich/snovService.js";
+import { MAX_DAILY, type ApolloAutoService } from "../../services/enrich/apolloAuto.js";
 import { MAX_KEYS } from "../../services/enrich/keySlots.js";
 import { templateCsv, type BulkEnrichService } from "../../services/enrich/bulkEnrich.js";
 import { IdParams } from "../validation.js";
@@ -41,6 +42,8 @@ const PROVIDER_NAMES = ["prospeo", "skrapp", "getprospect", "lusha"] as const;
 const Slot = z.number().int().min(1).max(MAX_KEYS).default(1);
 const slotOf = (body: unknown) => parse(z.object({ slot: z.number().int().min(1).max(MAX_KEYS).optional() }), body ?? {}).slot;
 
+const Daily = z.number().int().min(1).max(MAX_DAILY);
+
 const MAX_BASE64 = Math.ceil((5 * 1024 * 1024 * 4) / 3); // 5 MB sheet
 
 const JobBody = z.object({
@@ -52,8 +55,8 @@ const JobBody = z.object({
   hunterBudget: z.number().int().min(0).max(1000).default(0),
 });
 
-export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; snov: SnovService; signalhire: SignalHireService; providers: Record<(typeof PROVIDER_NAMES)[number], CreditProvider> }) {
-  const { enrich, bulk, apollo, snov, signalhire, providers } = opts;
+export async function enrichRoutes(app: FastifyInstance, opts: { enrich: EnrichmentService; bulk: BulkEnrichService; apollo: ApolloService; auto: ApolloAutoService; snov: SnovService; signalhire: SignalHireService; providers: Record<(typeof PROVIDER_NAMES)[number], CreditProvider> }) {
+  const { enrich, bulk, auto, apollo, snov, signalhire, providers } = opts;
 
   // ---- Bulk: a sheet of companies / people ----
   app.get("/api/enrich/template.csv", async (_request, reply) =>
@@ -137,6 +140,34 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
   app.post("/api/enrich/apollo/to-contacts", async (request) => {
     const b = parse(z.object({ ids: z.array(z.string().max(40)).min(1).max(500), listName: z.string().trim().max(100).nullish() }), request.body);
     return apollo.toContacts(b.ids, b.listName ?? null);
+  });
+
+  // Revealed people into the user's own Apollo account, as contacts.
+  app.post("/api/enrich/apollo/save-to-apollo", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request) => {
+    const b = parse(z.object({ ids: z.array(z.string().max(40)).min(1).max(500), listName: z.string().trim().max(100).nullish(), slot: Slot }), request.body);
+    return apollo.saveToApollo(b.ids, b.listName ?? null, b.slot);
+  });
+
+  // ---- Apollo auto-fetch: saved searches worked through by the server (spends credits) ----
+  app.get("/api/enrich/apollo/auto", async () => auto.list());
+  app.post("/api/enrich/apollo/auto", async (request) => {
+    requireSession(request);
+    const b = parse(z.object({ name: z.string().trim().max(100), filters: ApolloSearchBody.omit({ page: true }), dailyLimit: Daily.default(25), saveToApollo: z.boolean().default(false), apolloSlot: Slot }), request.body);
+    return auto.create(b);
+  });
+  app.put("/api/enrich/apollo/auto/:id", async (request) => {
+    requireSession(request);
+    const b = parse(z.object({ enabled: z.boolean().optional(), dailyLimit: Daily.optional() }).strict(), request.body);
+    return auto.update(parse(IdParams, request.params).id, b);
+  });
+  app.delete("/api/enrich/apollo/auto/:id", async (request) => {
+    requireSession(request);
+    await auto.remove(parse(IdParams, request.params).id);
+    return { ok: true };
+  });
+  app.post("/api/enrich/apollo/auto/:id/run", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (request) => {
+    requireSession(request);
+    return auto.runNow(parse(IdParams, request.params).id);
   });
 
   app.get("/api/enrich/status", async () => enrich.status());

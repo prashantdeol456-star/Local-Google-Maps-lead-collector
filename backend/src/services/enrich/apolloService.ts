@@ -371,6 +371,32 @@ export class ApolloService {
     return out;
   }
 
+  /**
+   * Revealed people into the Apollo account of one of the user's keys, as contacts under a list
+   * (label) name. Costs no credit.
+   */
+  async saveToApollo(ids: string[], listName: string | null, slot = 1) {
+    const people = [...(await this.revealedMap(ids.slice(0, 500))).values()].filter((p): p is RevealedPerson => !!p);
+    if (!people.length) throw Errors.badRequest("Get the details first: only revealed people can be saved");
+    const acc = await inSlot(slot, () => this.account());
+    const label = listName?.trim() || "Lead Platform";
+    let created = 0;
+    let existing = 0;
+    for (let i = 0; i < people.length; i += 100) {
+      try {
+        const r = await this.apollo.createContacts(this.box.open(acc.keyEnc), people.slice(i, i + 100), label);
+        created += r.created;
+        existing += r.existing;
+      } catch (err) {
+        await inSlot(slot, () => this.failed(acc.id, err));
+        if (err instanceof ApolloError && err.status === 403)
+          throw Errors.badRequest(`Apollo refused to save contacts: make this key a master key (or tick contacts bulk create) and save it again. ${err.message.slice(0, 200)}`);
+        throw this.userError(err);
+      }
+    }
+    return { sent: people.length, created, existing };
+  }
+
   /** Revealed people (with a name) into Contacts. */
   async toContacts(ids: string[], listName: string | null) {
     if (!this.opts.importContacts) throw Errors.badRequest("Contacts are not available");
