@@ -327,6 +327,8 @@ function seedProviders(ownerId) {
   for (const [provider, hint, left, peak] of [["prospeo", "…7Kd2", 71, 75], ["skrapp", "…p0Rw", 46, 50], ["getprospect", "…2mQe", 44, 50], ["lusha", "…b8Vx", 36, 40]]) {
     db.prepare(`INSERT INTO "ProviderAccount" ("id","provider","keyEnc","keyHint","status","credits","creditsPeak","checkedAt","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?)`).run(`${provider}:${ownerId}`, provider, "demo", hint, "ok", left, peak, now, now, now);
   }
+  // A second account of one provider.
+  db.prepare(`INSERT INTO "ProviderAccount" ("id","provider","keyEnc","keyHint","status","credits","creditsPeak","checkedAt","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?)`).run(`skrapp:${ownerId}#2`, "skrapp", "demo", "…Vn4s", "ok", 50, 50, now, now, now);
   db.close();
 }
 

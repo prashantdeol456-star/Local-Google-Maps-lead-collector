@@ -19,6 +19,7 @@ import type { SecretBox } from "../../utils/secretBox.js";
 import { normalizeLinkedInProfileUrl } from "@platform/shared";
 import { ApolloError, type ApolloClient, type ApolloCredits, type ApolloFilters, type RevealedPerson } from "./apollo.js";
 import { CACHE_DAYS, SAFETY_MARGIN } from "./enrichmentService.js";
+import { currentSlot, inSlot, listAcrossKeys, refuseSameKey, slotId, slotOrder, slotOverview } from "./keySlots.js";
 
 export const PER_PAGE = 100;
 export const MAX_REVEAL = 25;
@@ -46,6 +47,8 @@ export interface RevealOutcome {
   status: "found" | "not_found" | "cached" | "blocked" | "failed";
   person: RevealedPerson | null;
   error?: string;
+  /** This key cannot ask it (no credits, refused): another saved key may */
+  nextKey?: boolean;
 }
 
 const csvCell = (v: string | null | undefined) => {
@@ -79,8 +82,13 @@ export class ApolloService {
 
   // ---- The key ----
 
-  async status() {
-    const acc = await this.db.apolloAccount.findUnique({ where: { id: ownerKey() } });
+  /** All saved keys and their credits added up. */
+  status() {
+    return slotOverview(() => this.statusHere());
+  }
+
+  private async statusHere() {
+    const acc = await this.db.apolloAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     const held = await this.heldUnits();
     return {
       configured: !!acc,
@@ -95,18 +103,32 @@ export class ApolloService {
 
   /** Can Apollo be asked now? (configured and not switched off) */
   async usable(): Promise<boolean> {
-    const acc = await this.db.apolloAccount.findUnique({ where: { id: ownerKey() } });
+    return (await this.status()).keys.some((k) => k.status !== "disabled");
+  }
+
+  private async usableHere(): Promise<boolean> {
+    const acc = await this.db.apolloAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     return !!acc && acc.status !== "disabled";
   }
 
-  async setKey(key: string | null) {
-    const id = ownerKey();
+  private order() {
+    return slotOrder(() => this.statusHere());
+  }
+
+  /** Saves (or removes, with null) the key of one slot (1–5). */
+  setKey(key: string | null, slot = 1) {
+    return inSlot(slot, () => this.setKeyHere(key));
+  }
+
+  private async setKeyHere(key: string | null) {
+    const id = slotId(ownerKey());
     if (key === null) {
       await this.db.apolloAccount.deleteMany({ where: { id } });
       return this.status();
     }
     const trimmed = key.trim();
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(trimmed)) throw Errors.badRequest("That does not look like an Apollo API key (Apollo → Settings → Integrations → API → API keys)");
+    await refuseSameKey(() => this.statusHere(), `…${trimmed.slice(-4)}`);
     let credits: ApolloCredits;
     try {
       credits = await this.apollo.credits(trimmed);
@@ -122,16 +144,22 @@ export class ApolloService {
     return { creditsLimit: c.limit, creditsUsed: c.used, cycleEnd: c.cycleEnd, checkedAt: this.now() };
   }
 
-  async refresh() {
-    await this.serial(async () => {
-      const acc = await this.account();
-      await this.readCredits(acc.id, this.box.open(acc.keyEnc));
-    });
+  /** Reads the credits of one slot, or of every saved key. */
+  async refresh(slot?: number) {
+    const slots = slot ? [slot] : (await this.status()).keys.map((k) => k.slot);
+    for (const n of slots.length ? slots : [1]) {
+      await inSlot(n, () =>
+        this.serial(async () => {
+          const acc = await this.account();
+          await this.readCredits(acc.id, this.box.open(acc.keyEnc));
+        }),
+      );
+    }
     return this.status();
   }
 
   private async account() {
-    const acc = await this.db.apolloAccount.findUnique({ where: { id: ownerKey() } });
+    const acc = await this.db.apolloAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     if (!acc) throw Errors.badRequest("Add your Apollo API key first (Email finder → Apollo people search)");
     if (acc.status === "disabled") throw Errors.conflict("APOLLO_DISABLED", `Apollo key switched off: ${acc.statusReason ?? "save it again to use it"}`);
     return acc;
@@ -150,7 +178,7 @@ export class ApolloService {
 
   private async heldUnits(): Promise<number> {
     const since = new Date(this.now().getTime() - 31 * DAY);
-    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
+    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, keySlot: currentSlot(), status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
     return rows.reduce((a, r) => a + r.reservedUnits, 0);
   }
 
@@ -185,7 +213,8 @@ export class ApolloService {
       throw Errors.badRequest("Add at least one filter: job title, location, industry, company website or keywords");
     }
     const p = Math.min(Math.max(1, page), MAX_PAGE);
-    const acc = await this.account();
+    // Searching is free: the first key that works.
+    const acc = await inSlot((await this.order())[0]!, () => this.account());
     let res;
     try {
       res = await this.apollo.search(this.box.open(acc.keyEnc), filters, p, PER_PAGE);
@@ -220,7 +249,7 @@ export class ApolloService {
   reveal(idsInput: string[]) {
     const ids = [...new Set(idsInput.map((s) => s.trim()).filter((s) => /^[A-Za-z0-9]{6,40}$/.test(s)))].slice(0, MAX_REVEAL);
     if (!ids.length) throw Errors.badRequest("Choose the people to get emails for");
-    return this.askAll(ids.map((id) => ({ id, queryKey: queryKey(id), kind: KIND, ask: (key) => this.apollo.reveal(key, id) })));
+    return this.askKeys(ids, (some) => this.askAll(some.map((id) => ({ id, queryKey: queryKey(id), kind: KIND, ask: (key) => this.apollo.reveal(key, id) }))));
   }
 
   /**
@@ -231,8 +260,8 @@ export class ApolloService {
   lookUpProfiles(urls: string[], deliver?: (url: string, person: RevealedPerson) => Promise<string | null>) {
     const list = [...new Set(urls)].slice(0, MAX_REVEAL);
     const since = new Date(this.now().getTime() - CACHE_DAYS * DAY);
-    return this.askAll(
-      list.map((url) => ({
+    return this.askKeys(list, (some) => this.askAll(
+      some.map((url) => ({
         id: url,
         queryKey: `apollo:li:${url.slice(url.lastIndexOf("/") + 1)}`,
         kind: "apollo_profile",
@@ -244,13 +273,19 @@ export class ApolloService {
         },
       })),
       deliver,
-    );
+    ));
+  }
+
+  private async askKeys(ids: string[], run: (ids: string[]) => Promise<{ items: RevealOutcome[]; creditsLeft: number | null }>) {
+    return listAcrossKeys(ids, await this.order(), () => this.usableHere(), run);
   }
 
   private askAll(questions: Question[], deliver?: (id: string, person: RevealedPerson) => Promise<string | null>) {
     return this.serial(async () => {
       const out: RevealOutcome[] = [];
       let stop: string | null = null;
+      /** The stop is this key's own problem */
+      let keyStop = false;
       const since = new Date(this.now().getTime() - CACHE_DAYS * DAY);
       const cached = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, queryKey: { in: questions.map((q) => q.queryKey) }, status: { in: ["done", "not_found"] }, createdAt: { gte: since } }, orderBy: { createdAt: "desc" } });
       const todo: Question[] = [];
@@ -276,14 +311,14 @@ export class ApolloService {
       for (const q of todo) {
         const id = q.id;
         if (stop) {
-          out.push({ id, status: "failed", person: null, error: stop });
+          out.push({ id, status: "failed", person: null, error: stop, ...(keyStop ? { nextKey: true } : {}) });
           continue;
         }
         if (free < 1) {
-          out.push({ id, status: "blocked", person: null, error: `Not enough Apollo credits (${credits.left - used} left, ${margin} kept as a safety margin)` });
+          out.push({ id, status: "blocked", person: null, nextKey: true, error: `Not enough Apollo credits (${credits.left - used} left, ${margin} kept as a safety margin)` });
           continue;
         }
-        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: q.kind, queryKey: q.queryKey, reservedUnits: 1, status: "reserved" } });
+        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, keySlot: currentSlot(), kind: q.kind, queryKey: q.queryKey, reservedUnits: 1, status: "reserved" } });
         free -= 1;
         let answered: RevealedPerson | null = null;
         try {
@@ -305,9 +340,13 @@ export class ApolloService {
           await this.failed(acc.id, err);
           const e = this.userError(err, "details");
           const msg = e instanceof Error ? e.message : message;
-          out.push({ id, status: "failed", person: null, error: msg });
+          const keyProblem = err instanceof ApolloError && [401, 402, 403].includes(err.status);
+          out.push({ id, status: "failed", person: null, error: msg, ...(keyProblem ? { nextKey: true } : {}) });
           // A bad key, missing permission or rate limit stops the rest of the batch.
-          if (err instanceof ApolloError && [401, 403, 429].includes(err.status)) stop = msg;
+          if (err instanceof ApolloError && [401, 402, 403, 429].includes(err.status)) {
+            stop = msg;
+            keyStop = keyProblem;
+          }
         }
         if (answered && deliver) stop = (await deliver(id, answered)) ?? stop;
       }

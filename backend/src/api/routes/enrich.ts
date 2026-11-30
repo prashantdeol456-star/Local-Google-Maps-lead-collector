@@ -5,6 +5,7 @@ import type { ApolloService } from "../../services/enrich/apolloService.js";
 import type { SignalHireService } from "../../services/enrich/signalhireService.js";
 import type { CreditProvider } from "../../services/enrich/creditProvider.js";
 import type { SnovService } from "../../services/enrich/snovService.js";
+import { MAX_KEYS } from "../../services/enrich/keySlots.js";
 import { templateCsv, type BulkEnrichService } from "../../services/enrich/bulkEnrich.js";
 import { IdParams } from "../validation.js";
 import { requireSession } from "../middleware/auth.js";
@@ -35,6 +36,10 @@ const ApolloSearchBody = z.object({
 });
 
 const PROVIDER_NAMES = ["prospeo", "skrapp", "getprospect", "lusha"] as const;
+
+// Up to MAX_KEYS keys per provider (not Hunter).
+const Slot = z.number().int().min(1).max(MAX_KEYS).default(1);
+const slotOf = (body: unknown) => parse(z.object({ slot: z.number().int().min(1).max(MAX_KEYS).optional() }), body ?? {}).slot;
 
 const MAX_BASE64 = Math.ceil((5 * 1024 * 1024 * 4) / 3); // 5 MB sheet
 
@@ -87,38 +92,38 @@ export async function enrichRoutes(app: FastifyInstance, opts: { enrich: Enrichm
   app.get("/api/enrich/signalhire/status", async () => signalhire.status());
   app.put("/api/enrich/signalhire/key", async (request) => {
     requireSession(request);
-    const { key } = parse(z.object({ key: z.string().max(300).nullable() }), request.body);
-    return signalhire.setKey(key);
+    const { key, slot } = parse(z.object({ key: z.string().max(300).nullable(), slot: Slot }), request.body);
+    return signalhire.setKey(key, slot);
   });
-  app.post("/api/enrich/signalhire/refresh", async () => signalhire.refresh());
+  app.post("/api/enrich/signalhire/refresh", async (request) => signalhire.refresh(slotOf(request.body)));
 
   // ---- Providers with one API key: Prospeo, GetProspect, Lusha (profile link), Skrapp and GetProspect (email finder) ----
   const providerOf = (params: unknown) => providers[parse(z.object({ name: z.enum(PROVIDER_NAMES) }), params).name];
   app.get("/api/enrich/provider/:name/status", async (request) => providerOf(request.params).status());
   app.put("/api/enrich/provider/:name/key", async (request) => {
     requireSession(request);
-    const { key } = parse(z.object({ key: z.string().max(300).nullable() }), request.body);
-    return providerOf(request.params).setKey(key);
+    const { key, slot } = parse(z.object({ key: z.string().max(300).nullable(), slot: Slot }), request.body);
+    return providerOf(request.params).setKey(key, slot);
   });
-  app.post("/api/enrich/provider/:name/refresh", async (request) => providerOf(request.params).refresh());
+  app.post("/api/enrich/provider/:name/refresh", async (request) => providerOf(request.params).refresh(slotOf(request.body)));
 
   // ---- Snov.io: the second email finder (used when Hunter cannot answer) ----
   app.get("/api/enrich/snov/status", async () => snov.status());
   app.put("/api/enrich/snov/key", async (request) => {
     requireSession(request);
-    const { key } = parse(z.object({ key: z.object({ clientId: z.string().max(200), clientSecret: z.string().max(200) }).nullable() }), request.body);
-    return snov.setKey(key);
+    const { key, slot } = parse(z.object({ key: z.object({ clientId: z.string().max(200), clientSecret: z.string().max(200) }).nullable(), slot: Slot }), request.body);
+    return snov.setKey(key, slot);
   });
-  app.post("/api/enrich/snov/refresh", async () => snov.refresh());
+  app.post("/api/enrich/snov/refresh", async (request) => snov.refresh(slotOf(request.body)));
 
   // ---- Apollo people search (free) and emails (1 Apollo credit each) ----
   app.get("/api/enrich/apollo/status", async () => apollo.status());
   app.put("/api/enrich/apollo/key", async (request) => {
     requireSession(request);
-    const { key } = parse(z.object({ key: z.string().max(200).nullable() }), request.body);
-    return apollo.setKey(key);
+    const { key, slot } = parse(z.object({ key: z.string().max(200).nullable(), slot: Slot }), request.body);
+    return apollo.setKey(key, slot);
   });
-  app.post("/api/enrich/apollo/refresh", async () => apollo.refresh());
+  app.post("/api/enrich/apollo/refresh", async (request) => apollo.refresh(slotOf(request.body)));
   app.post("/api/enrich/apollo/search", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request) => {
     const b = parse(ApolloSearchBody, request.body);
     return apollo.search(b, b.page);

@@ -10,11 +10,12 @@
 
 import type { PrismaClient } from "../../generated/prisma/client.js";
 import { ownerScope } from "../../database/ownerScope.js";
-import { Errors } from "../../utils/errors.js";
+import { AppError, Errors } from "../../utils/errors.js";
 import type { SecretBox } from "../../utils/secretBox.js";
 import type { RevealedPerson } from "./apollo.js";
 import type { RevealOutcome } from "./apolloService.js";
 import { CACHE_DAYS, SAFETY_MARGIN, type LookupOutcome } from "./enrichmentService.js";
+import { currentSlot, inSlot, listAcrossKeys, oneAcrossKeys, refuseSameKey, slotId, slotOrder, slotOverview } from "./keySlots.js";
 
 /** status: HTTP-like. 0 = no answer, 401 = key refused, 402 = no credits, 429 = too fast. */
 export class ProviderError extends Error {
@@ -82,7 +83,7 @@ export class CreditProvider {
   ) {}
 
   private id() {
-    return `${this.info.provider}:${ownerKey()}`;
+    return slotId(`${this.info.provider}:${ownerKey()}`);
   }
 
   private find() {
@@ -104,11 +105,16 @@ export class CreditProvider {
   }
 
   private async heldUnits(): Promise<number> {
-    const rows = await this.db.enrichLookup.findMany({ where: { provider: this.info.provider, status: { in: ["reserved", "unknown"] }, createdAt: { gte: new Date(Date.now() - 31 * DAY) } }, select: { reservedUnits: true } });
+    const rows = await this.db.enrichLookup.findMany({ where: { provider: this.info.provider, keySlot: currentSlot(), status: { in: ["reserved", "unknown"] }, createdAt: { gte: new Date(Date.now() - 31 * DAY) } }, select: { reservedUnits: true } });
     return rows.reduce((a, r) => a + r.reservedUnits, 0);
   }
 
-  async status() {
+  /** All saved keys and their credits added up. */
+  status() {
+    return slotOverview(() => this.statusHere());
+  }
+
+  private async statusHere() {
     const acc = await this.find();
     return {
       configured: !!acc,
@@ -123,11 +129,24 @@ export class CreditProvider {
 
   /** Can it be asked now? (key saved and not switched off) */
   async usable(): Promise<boolean> {
+    return (await this.status()).keys.some((k) => k.status !== "disabled");
+  }
+
+  private async usableHere(): Promise<boolean> {
     const acc = await this.find();
     return !!acc && acc.status !== "disabled";
   }
 
-  async setKey(key: string | null) {
+  private order() {
+    return slotOrder(() => this.statusHere());
+  }
+
+  /** Saves (or removes, with null) the key of one slot (1–5). */
+  setKey(key: string | null, slot = 1) {
+    return inSlot(slot, () => this.setKeyHere(key));
+  }
+
+  private async setKeyHere(key: string | null) {
     const id = this.id();
     this.fresh.delete(id);
     if (key === null) {
@@ -136,6 +155,7 @@ export class CreditProvider {
     }
     const trimmed = key.trim();
     if (!this.info.keyPattern.test(trimmed)) throw Errors.badRequest(`That does not look like a ${this.info.label} API key (${this.info.keyHelp})`);
+    await refuseSameKey(() => this.statusHere(), `…${trimmed.slice(-4)}`);
     let c: ProviderCredits;
     try {
       c = await this.info.credits(trimmed);
@@ -147,11 +167,9 @@ export class CreditProvider {
     return this.status();
   }
 
-  async refresh() {
-    await this.serial(async () => {
-      const acc = await this.account();
-      await this.readCredits(acc);
-    });
+  async refresh(slot?: number) {
+    const slots = slot ? [slot] : (await this.status()).keys.map((k) => k.slot);
+    for (const n of slots.length ? slots : [1]) await inSlot(n, () => this.serial(async () => void (await this.readCredits(await this.account()))));
     return this.status();
   }
 
@@ -192,11 +210,16 @@ export class CreditProvider {
 
   /** The people behind LinkedIn profile links, one question each. */
   protected async profiles(urls: string[], deliver: Deliver, call: (key: string, url: string) => Promise<Answer<RevealedPerson>>) {
-    if (!(await this.usable())) await this.account(); // says what is missing
+    const all = [...new Set(urls)].slice(0, MAX_PROFILES);
+    return listAcrossKeys(all, await this.order(), () => this.usableHere(), (some) => this.profilesHere(some, deliver, call));
+  }
+
+  private async profilesHere(urls: string[], deliver: Deliver, call: (key: string, url: string) => Promise<Answer<RevealedPerson>>) {
+    if (!(await this.usableHere())) await this.account(); // says what is missing
     const items: RevealOutcome[] = [];
     let creditsLeft: number | null = null;
-    let stop: { status: "blocked" | "failed"; error: string } | null = null;
-    for (const url of [...new Set(urls)].slice(0, MAX_PROFILES)) {
+    let stop: { status: "blocked" | "failed"; error: string; nextKey?: boolean } | null = null;
+    for (const url of urls) {
       if (stop) {
         items.push({ id: url, person: null, ...stop });
         continue;
@@ -204,8 +227,9 @@ export class CreditProvider {
       const r = await this.ask<RevealedPerson>(`${this.info.provider}:li:${url.slice(url.lastIndexOf("/") + 1)}`, `${this.info.provider}_profile`, (key) => call(key, url));
       creditsLeft = r.creditsLeft ?? creditsLeft;
       if (r.status === "blocked" || r.status === "failed") {
-        items.push({ id: url, status: r.status, person: null, error: r.error });
-        if (r.stop) stop = { status: r.status, error: r.error };
+        const nextKey = r.code !== "OTHER";
+        items.push({ id: url, status: r.status, person: null, error: r.error, ...(nextKey ? { nextKey } : {}) });
+        if (r.stop) stop = { status: r.status, error: r.error, ...(nextKey ? { nextKey } : {}) };
         continue;
       }
       items.push({ id: url, status: r.status, person: r.result });
@@ -217,7 +241,11 @@ export class CreditProvider {
 
   /** A work email by name and website; throws when the provider could not be asked. */
   protected async emailLookup<T>(queryKey: string, call: (key: string) => Promise<Answer<T>>): Promise<LookupOutcome<T>> {
-    if (!(await this.usable())) await this.account();
+    return oneAcrossKeys(await this.order(), () => this.usableHere(), () => this.emailHere(queryKey, call));
+  }
+
+  private async emailHere<T>(queryKey: string, call: (key: string) => Promise<Answer<T>>): Promise<LookupOutcome<T>> {
+    if (!(await this.usableHere())) await this.account();
     const r = await this.ask<T>(queryKey, "email_finder", call);
     if (r.status === "blocked" || r.status === "failed") throw Errors.conflict(r.code === "NO_CREDITS" ? "NO_CREDITS" : "PROVIDER_FAILED", r.error);
     return { status: r.status, result: r.result, creditsLeft: r.creditsLeft };
@@ -236,7 +264,8 @@ export class CreditProvider {
         const known = this.fresh.get(acc.id);
         credits = known && Date.now() - known.at < FRESH_MS ? known : await this.readCredits(acc);
       } catch (err) {
-        return { status: "failed", result: null, creditsLeft: null, error: err instanceof Error ? err.message : String(err), stop: true, code: "OTHER" };
+        const code = err instanceof AppError && err.code === "NO_CREDITS" ? "NO_CREDITS" : (await this.usableHere()) ? "OTHER" : "DISABLED";
+        return { status: "failed", result: null, creditsLeft: null, error: err instanceof Error ? err.message : String(err), stop: true, code };
       }
       const margin = this.margin(credits.peak);
       const hold = this.info.holdUnits ?? 1;
@@ -246,7 +275,7 @@ export class CreditProvider {
       const wait = (this.lastPaid.get(acc.id) ?? 0) + (this.info.spacingMs ?? 0) - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       this.lastPaid.set(acc.id, Date.now());
-      const row = await this.db.enrichLookup.create({ data: { provider, kind, queryKey, reservedUnits: hold, status: "reserved" } });
+      const row = await this.db.enrichLookup.create({ data: { provider, keySlot: currentSlot(), kind, queryKey, reservedUnits: hold, status: "reserved" } });
       try {
         const a = await call(this.box.open(acc.keyEnc));
         await this.db.enrichLookup.update({ where: { id: row.id }, data: { status: a.result ? "done" : "not_found", usedUnits: a.used, result: a.result ? JSON.stringify(a.result) : null, settledAt: new Date() } });

@@ -16,6 +16,7 @@ import type { SecretBox } from "../../utils/secretBox.js";
 import type { RevealedPerson } from "./apollo.js";
 import type { RevealOutcome } from "./apolloService.js";
 import { CACHE_DAYS, SAFETY_MARGIN } from "./enrichmentService.js";
+import { currentSlot, inSlot, listAcrossKeys, refuseSameKey, slotId, slotOrder, slotOverview } from "./keySlots.js";
 import { SignalHireError, type SignalHireClient } from "./signalhire.js";
 
 const PROVIDER = "signalhire";
@@ -52,8 +53,12 @@ export class SignalHireService {
     return Math.max(1, Math.ceil(peak * SAFETY_MARGIN));
   }
 
-  async status() {
-    const acc = await this.db.signalHireAccount.findUnique({ where: { id: ownerKey() } });
+  status() {
+    return slotOverview(() => this.statusHere());
+  }
+
+  private async statusHere() {
+    const acc = await this.db.signalHireAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     return {
       configured: !!acc,
       keyHint: acc?.keyHint ?? null,
@@ -65,19 +70,28 @@ export class SignalHireService {
   }
 
   async usable(): Promise<boolean> {
-    const acc = await this.db.signalHireAccount.findUnique({ where: { id: ownerKey() } });
+    return (await this.status()).keys.some((k) => k.status !== "disabled");
+  }
+
+  private async usableHere(): Promise<boolean> {
+    const acc = await this.db.signalHireAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     return !!acc && acc.status !== "disabled";
   }
 
   /** Saves (or removes, with null) the user's API key after checking it. */
-  async setKey(key: string | null) {
-    const id = ownerKey();
+  setKey(key: string | null, slot = 1) {
+    return inSlot(slot, () => this.setKeyHere(key));
+  }
+
+  private async setKeyHere(key: string | null) {
+    const id = slotId(ownerKey());
     if (key === null) {
       await this.db.signalHireAccount.deleteMany({ where: { id } });
       return this.status();
     }
     const trimmed = key.trim();
     if (!/^[A-Za-z0-9._-]{16,200}$/.test(trimmed)) throw Errors.badRequest("That does not look like a SignalHire API key (SignalHire → Integrations & API)");
+    await refuseSameKey(() => this.statusHere(), `…${trimmed.slice(-4)}`);
     let credits: number;
     try {
       credits = await this.client.credits(trimmed);
@@ -89,15 +103,14 @@ export class SignalHireService {
     return this.status();
   }
 
-  async refresh() {
-    await this.serial(async () => {
-      await this.readCredits(await this.account());
-    });
+  async refresh(slot?: number) {
+    const slots = slot ? [slot] : (await this.status()).keys.map((k) => k.slot);
+    for (const n of slots.length ? slots : [1]) await inSlot(n, () => this.serial(async () => void (await this.readCredits(await this.account()))));
     return this.status();
   }
 
   private async account() {
-    const acc = await this.db.signalHireAccount.findUnique({ where: { id: ownerKey() } });
+    const acc = await this.db.signalHireAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     if (!acc) throw Errors.badRequest("Add your SignalHire API key first (Email finder → Apollo people search)");
     if (acc.status === "disabled") throw Errors.conflict("SIGNALHIRE_DISABLED", `SignalHire key switched off: ${acc.statusReason ?? "save it again to use it"}`);
     return acc;
@@ -117,7 +130,7 @@ export class SignalHireService {
 
   private async heldUnits(): Promise<number> {
     const since = new Date(this.now().getTime() - 31 * DAY);
-    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
+    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, keySlot: currentSlot(), status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
     return rows.reduce((a, r) => a + r.reservedUnits, 0);
   }
 
@@ -140,11 +153,16 @@ export class SignalHireService {
    * The people behind LinkedIn profile links (canonical ones), at most 1 credit each. `deliver`
    * gets each person right away; when it returns a reason, nothing more is asked.
    */
-  lookUpProfiles(urls: string[], deliver: (url: string, person: RevealedPerson) => Promise<string | null>) {
-    const links = [...new Set(urls)].slice(0, MAX);
+  async lookUpProfiles(urls: string[], deliver: (url: string, person: RevealedPerson) => Promise<string | null>) {
+    const all = [...new Set(urls)].slice(0, MAX);
+    return listAcrossKeys(all, await slotOrder(() => this.statusHere()), () => this.usableHere(), (some) => this.lookUpHere(some, deliver));
+  }
+
+  private lookUpHere(links: string[], deliver: (url: string, person: RevealedPerson) => Promise<string | null>) {
     return this.serial(async () => {
       const out: RevealOutcome[] = [];
       let stop: string | null = null;
+      let keyStop = false;
       const since = new Date(this.now().getTime() - CACHE_DAYS * DAY);
       const cached = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, queryKey: { in: links.map(queryKey) }, status: { in: ["done", "not_found"] }, createdAt: { gte: since } }, orderBy: { createdAt: "desc" } });
       const todo: string[] = [];
@@ -168,14 +186,14 @@ export class SignalHireService {
       let held = await this.heldUnits();
       for (const url of todo) {
         if (stop) {
-          out.push({ id: url, status: "failed", person: null, error: stop });
+          out.push({ id: url, status: "failed", person: null, error: stop, ...(keyStop ? { nextKey: true } : {}) });
           continue;
         }
         if (left - held - margin < 1) {
-          out.push({ id: url, status: "blocked", person: null, error: `Not enough SignalHire credits (${left} left, ${margin} kept as a safety margin)` });
+          out.push({ id: url, status: "blocked", person: null, nextKey: true, error: `Not enough SignalHire credits (${left} left, ${margin} kept as a safety margin)` });
           continue;
         }
-        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: "signalhire_profile", queryKey: queryKey(url), reservedUnits: 1, status: "reserved" } });
+        const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, keySlot: currentSlot(), kind: "signalhire_profile", queryKey: queryKey(url), reservedUnits: 1, status: "reserved" } });
         let found: RevealedPerson | null = null;
         try {
           const a = await this.client.byLinkedIn(key, url);
@@ -193,8 +211,12 @@ export class SignalHireService {
           await this.failed(acc.id, err);
           const e = this.userError(err);
           const msg = e instanceof Error ? e.message : message;
-          out.push({ id: url, status: "failed", person: null, error: msg });
-          if (err instanceof SignalHireError && [401, 402, 403, 429].includes(err.status)) stop = msg;
+          const keyProblem = err instanceof SignalHireError && [401, 402, 403].includes(err.status);
+          out.push({ id: url, status: "failed", person: null, error: msg, ...(keyProblem ? { nextKey: true } : {}) });
+          if (err instanceof SignalHireError && [401, 402, 403, 429].includes(err.status)) {
+            stop = msg;
+            keyStop = keyProblem;
+          }
         }
         if (found) stop = (await deliver(url, found)) ?? stop;
       }

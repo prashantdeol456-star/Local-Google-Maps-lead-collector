@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { EmptyState, ErrorBox, Spinner, StatCard } from "../components/ui";
+import { KeySlots, type SlotKey } from "./KeySlots";
 import { ProviderKeyCard } from "./EmailFinderProvider";
 import { SignalHireCard } from "./EmailFinderSignalHire";
 import { api, withViewOwner } from "../lib/api";
@@ -11,6 +12,7 @@ import { formatDate, formatNumber } from "../lib/format";
 // (1 Apollo credit each, only within your credits, never more).
 
 interface Status {
+  keys: SlotKey[];
   configured: boolean;
   keyHint: string | null;
   status: "ok" | "disabled" | null;
@@ -99,47 +101,16 @@ const lines = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-function KeyCard({ status, onSaved }: { status: Status; onSaved: (s: Status) => void }) {
-  const [key, setKey] = useState("");
-  const save = useMutation({
-    mutationFn: (value: string | null) => api<Status>("/enrich/apollo/key", { method: "PUT", body: { key: value } }),
-    onSuccess: (s) => {
-      setKey("");
-      onSaved(s);
-    },
-  });
+function KeyCard({ status }: { status: Status }) {
   return (
     <div className="card space-y-3 p-4">
       <h2 className="font-semibold">Apollo API key</h2>
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Make a free Apollo.io account with your work email, then Settings → Integrations → API → Create new key. Tick <b>People API Search</b>, <b>People Enrichment</b> and{" "}
-        <b>View Credit Usage Stats</b> (or choose “Set as master key”), copy the key and paste it here. Searching is free; each work email costs 1 Apollo credit. The key stays on the server
-        (encrypted).
+        <b>View Credit Usage Stats</b> (or choose “Set as master key”), copy the key and paste it here. Searching is free; each work email costs 1 Apollo credit. Keys stay on the server
+        (encrypted). Up to 5 keys, one per account.
       </p>
-      {status.configured && (
-        <p className="text-sm">
-          Saved key: <code>{status.keyHint}</code>
-          {status.status === "disabled" && <span className="ml-2 text-red-600">Switched off: {status.statusReason}</span>}
-        </p>
-      )}
-      <form
-        className="flex flex-wrap gap-2"
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          if (key.trim()) save.mutate(key.trim());
-        }}
-      >
-        <input className="input flex-1" type="password" autoComplete="new-password" placeholder={status.configured ? "Paste a new key to replace it" : "Paste your Apollo API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label="Apollo API key" />
-        <button className="btn btn-primary" disabled={save.isPending || !key.trim()}>
-          {save.isPending ? "Checking…" : "Save and check"}
-        </button>
-        {status.configured && (
-          <button type="button" className="btn btn-danger" disabled={save.isPending} onClick={() => save.mutate(null)}>
-            Remove key
-          </button>
-        )}
-      </form>
-      {save.error && <ErrorBox error={save.error} />}
+      <KeySlots path="/enrich/apollo" queryKey={["apollo"]} fields={[{ name: "key", label: "Apollo API key", secret: true }]} status={status} />
     </div>
   );
 }
@@ -224,7 +195,7 @@ export function EmailFinderApollo() {
           <StatCard label="Kept as safety margin" value={Math.ceil(s.credits.limit * 0.1)} hint={s.cycleEnd ? `Renews ${formatDate(s.cycleEnd)}` : undefined} icon="⛨" tone="slate" />
         </div>
       )}
-      <KeyCard status={s} onSaved={(next) => client.setQueryData(["apollo"], next)} />
+      <KeyCard status={s} />
       <SignalHireCard />
       <ProviderKeyCard name="prospeo" label="Prospeo">
         Job, company and verified work email behind a LinkedIn profile link (LinkedIn Leads → Get by profile link). In Prospeo open API, create a key and paste it here. 1 credit when a person is found; mobiles are never asked for.

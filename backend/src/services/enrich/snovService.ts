@@ -18,6 +18,8 @@ import { CACHE_DAYS, SAFETY_MARGIN, type LookupOutcome } from "./enrichmentServi
 import type { FoundEmail } from "./hunter.js";
 import { SnovError, type SnovBalance, type SnovClient } from "./snov.js";
 
+import { currentSlot, inSlot, oneAcrossKeys, refuseSameKey, slotId, slotOrder, slotOverview } from "./keySlots.js";
+
 const PROVIDER = "snov";
 const DAY = 24 * 60 * 60 * 1000;
 const ownerKey = () => ownerScope.getStore()?.userId ?? "default";
@@ -47,8 +49,12 @@ export class SnovService {
     return run;
   }
 
-  async status() {
-    const acc = await this.db.snovAccount.findUnique({ where: { id: ownerKey() } });
+  status() {
+    return slotOverview(() => this.statusHere());
+  }
+
+  private async statusHere() {
+    const acc = await this.db.snovAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     return {
       configured: !!acc,
       keyHint: acc?.keyHint ?? null,
@@ -65,8 +71,12 @@ export class SnovService {
   }
 
   /** Saves (or removes, with null) the user's Snov.io API credentials after checking them. */
-  async setKey(input: { clientId: string; clientSecret: string } | null) {
-    const id = ownerKey();
+  setKey(input: { clientId: string; clientSecret: string } | null, slot = 1) {
+    return inSlot(slot, () => this.setKeyHere(input));
+  }
+
+  private async setKeyHere(input: { clientId: string; clientSecret: string } | null) {
+    const id = slotId(ownerKey());
     this.tokens.delete(id);
     if (input === null) {
       await this.db.snovAccount.deleteMany({ where: { id } });
@@ -77,6 +87,7 @@ export class SnovService {
     if (!/^[A-Za-z0-9_-]{8,100}$/.test(clientId) || !/^[A-Za-z0-9_-]{8,100}$/.test(clientSecret)) {
       throw Errors.badRequest("Paste the User ID and Secret from Snov.io → Settings → API");
     }
+    await refuseSameKey(() => this.statusHere(), `…${clientId.slice(-4)}`);
     let balance: SnovBalance;
     try {
       const { token, expiresIn } = await this.snov.token(clientId, clientSecret);
@@ -101,22 +112,24 @@ export class SnovService {
     return { credits: b.balance, creditsPeak: Math.max(peak ?? 0, b.balance), resetDate: reset, checkedAt: this.now() };
   }
 
-  async refresh() {
-    await this.serial(async () => {
-      const acc = await this.account();
-      await this.readBalance(acc);
-    });
+  async refresh(slot?: number) {
+    const slots = slot ? [slot] : (await this.status()).keys.map((k) => k.slot);
+    for (const n of slots.length ? slots : [1]) await inSlot(n, () => this.serial(async () => void (await this.readBalance(await this.account()))));
     return this.status();
   }
 
   /** Can Snov be asked now? (configured and not switched off) */
   async usable(): Promise<boolean> {
-    const acc = await this.db.snovAccount.findUnique({ where: { id: ownerKey() } });
+    return (await this.status()).keys.some((k) => k.status !== "disabled");
+  }
+
+  private async usableHere(): Promise<boolean> {
+    const acc = await this.db.snovAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     return !!acc && acc.status !== "disabled";
   }
 
   private async account() {
-    const acc = await this.db.snovAccount.findUnique({ where: { id: ownerKey() } });
+    const acc = await this.db.snovAccount.findUnique({ where: { id: slotId(ownerKey()) } });
     if (!acc) throw Errors.badRequest("Add your Snov.io API credentials first (Email finder page)");
     if (acc.status === "disabled") throw Errors.conflict("SNOV_DISABLED", `Snov.io key switched off: ${acc.statusReason ?? "save it again to use it"}`);
     return acc;
@@ -144,7 +157,7 @@ export class SnovService {
 
   private async heldUnits(): Promise<number> {
     const since = new Date(this.now().getTime() - 31 * DAY);
-    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
+    const rows = await this.db.enrichLookup.findMany({ where: { provider: PROVIDER, keySlot: currentSlot(), status: { in: ["reserved", "unknown"] }, createdAt: { gte: since } }, select: { reservedUnits: true } });
     return rows.reduce((a, r) => a + r.reservedUnits, 0);
   }
 
@@ -165,7 +178,11 @@ export class SnovService {
   }
 
   /** A person's work email from their full name and company website (fallback for Hunter). */
-  findEmail(fullNameInput: string, domain: string): Promise<LookupOutcome<FoundEmail>> {
+  async findEmail(fullNameInput: string, domain: string): Promise<LookupOutcome<FoundEmail>> {
+    return oneAcrossKeys(await slotOrder(() => this.statusHere()), () => this.usableHere(), () => this.findEmailHere(fullNameInput, domain));
+  }
+
+  private findEmailHere(fullNameInput: string, domain: string): Promise<LookupOutcome<FoundEmail>> {
     const fullName = fullNameInput.replace(/\s+/g, " ").trim();
     const parts = fullName.split(" ");
     if (parts.length < 2) throw Errors.badRequest("Give the person's first and last name");
@@ -182,10 +199,10 @@ export class SnovService {
       const margin = this.margin(Math.max(acc.creditsPeak ?? 0, balance.balance));
       const left = balance.balance - (await this.heldUnits()) - margin;
       if (left < 1) {
-        await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: "email_finder", queryKey, reservedUnits: 0, status: "blocked", error: `Not enough Snov.io credits (${balance.balance} left, ${margin} kept as a safety margin)`, settledAt: this.now() } });
+        await this.db.enrichLookup.create({ data: { provider: PROVIDER, keySlot: currentSlot(), kind: "email_finder", queryKey, reservedUnits: 0, status: "blocked", error: `Not enough Snov.io credits (${balance.balance} left, ${margin} kept as a safety margin)`, settledAt: this.now() } });
         throw Errors.conflict("NO_CREDITS", `Not enough Snov.io credits left (${balance.balance} left, ${margin} kept as a safety margin)`);
       }
-      const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, kind: "email_finder", queryKey, reservedUnits: 1, status: "reserved" } });
+      const row = await this.db.enrichLookup.create({ data: { provider: PROVIDER, keySlot: currentSlot(), kind: "email_finder", queryKey, reservedUnits: 1, status: "reserved" } });
       try {
         const emails = await this.snov.findEmail(await this.token(acc), { firstName: parts[0]!, lastName: parts.slice(1).join(" "), domain });
         const best = emails.find((e) => e.status === "valid") ?? emails[0] ?? null;

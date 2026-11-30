@@ -1649,6 +1649,8 @@ model EnrichLookup {
   id            String    @id @default(cuid())
   ownerId       String?
   provider      String    @default("hunter")
+  /// Which of the user's keys of this provider asked (1–5)
+  keySlot       Int       @default(1)
   /// email_finder | email_verifier | domain_search
   kind          String
   /// Normalized question, e.g. "finder:asha verma|acme.in"; repeated questions use the saved answer
