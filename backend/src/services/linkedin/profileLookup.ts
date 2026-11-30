@@ -67,7 +67,11 @@ const isSaved = (o: ProfileOutcome) => o.status === "new" || o.status === "updat
 function merge(before: ProfileOutcome | undefined, o: ProfileOutcome): ProfileOutcome {
   if (!before) return o;
   if (isSaved(o) && isSaved(before)) return { ...o, status: before.status, person: { ...o.person!, email: o.person!.email ?? before.person!.email, phones: [...new Set([...before.person!.phones, ...o.person!.phones])] } };
-  return isSaved(o) || (!isSaved(before) && o.status === "not_saved") ? o : before;
+  if (isSaved(before)) return before;
+  // "No credits" or "failed" of one provider does not count when another one could be asked: the
+  // rest of the list goes on with that one.
+  const unasked = (x: ProfileOutcome) => x.status === "blocked" || x.status === "failed";
+  return isSaved(o) || o.status === "not_saved" || (unasked(before) && !unasked(o)) ? o : before;
 }
 
 export class ProfileLookupService {

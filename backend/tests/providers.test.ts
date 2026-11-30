@@ -189,6 +189,19 @@ describe("Prospeo by profile link", () => {
   });
 });
 
+describe("credits of one provider used up", () => {
+  it("goes on with the next provider for the whole list", async () => {
+    prospeoCredits = 1; // all of it is the safety margin
+    gpLeft = 30;
+    const req = await customer("next_a");
+    await req("PUT", "/api/enrich/provider/prospeo/key", { key: GOOD });
+    await req("PUT", "/api/enrich/provider/getprospect/key", { key: GOOD });
+    const res = await req("POST", "/api/linkedin/profile-lookup", { links: [link("next-one"), link("gp-nobody")], source: "all" });
+    expect(statuses(res), res.body).toEqual(["new", "not_found"]);
+    expect(res.json().items.map((i: { provider: string }) => i.provider)).toEqual(["getprospect", "getprospect"]);
+  });
+});
+
 describe("Skrapp email finder", () => {
   it("answers when neither Hunter nor Snov.io can", async () => {
     const req = await customer("sk_a");
@@ -210,6 +223,7 @@ describe("Skrapp email finder", () => {
 
 describe("GetProspect", () => {
   it("finds people by profile link, without phones, and does not pay for a running search", async () => {
+    gpLeft = 30;
     const req = await customer("gp_a");
     expect((await req("PUT", "/api/enrich/provider/getprospect/key", { key: BAD })).json().error.message).toMatch(/does not accept/);
     expect((await req("PUT", "/api/enrich/provider/getprospect/key", { key: GOOD })).json()).toMatchObject({ credits: { left: 30, margin: 3 } });
