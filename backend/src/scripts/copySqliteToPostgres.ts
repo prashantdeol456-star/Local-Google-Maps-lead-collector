@@ -64,6 +64,8 @@ export const TABLES = [
   "SignalHireAccount",
   "ProviderAccount",
   "ApolloAutoFetch",
+  "LinkedInPost",
+  "LinkedInPostFeed",
   "EnrichLookup",
   "EnrichJob",
   "EnrichJobRow",

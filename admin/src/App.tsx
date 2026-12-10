@@ -35,6 +35,7 @@ import { UsersPage } from "./pages/UsersPage";
 import { SenderPage } from "./pages/SenderPage";
 import { BillingPage } from "./pages/BillingPage";
 import { PaymentsPage } from "./pages/PaymentsPage";
+import { LinkedInPostsPage } from "./pages/LinkedInPostsPage";
 import { PlatformIntegrationsPage } from "./pages/PlatformIntegrationsPage";
 import { QuickSendPage } from "./pages/QuickSendPage";
 import { ContactLeadsPage, WebsitePage } from "./pages/WebsitePage";
@@ -70,6 +71,7 @@ function Routes({ admin }: { admin: Admin }) {
   if (path === "/inbox") return <InboxPage />;
   if (path === "/messages") return <MessagesPage />;
   if (path === "/email-finder") return <EmailFinderPage />;
+  if (path === "/linkedin-posts") return <LinkedInPostsPage />;
   if (path === "/linkedin-page") return <LinkedInCompanyPage />;
   if (path === "/engagement") return <EngagementPage />;
   if (path === "/collections") return <CollectionsPage />;

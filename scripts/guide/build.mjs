@@ -189,6 +189,7 @@ async function seed() {
   seedSignalHire(users[0].id);
   seedProviders(users[0].id);
   seedApolloAuto(users[0].id);
+  seedLinkedInPosts(users[0].id);
 
   // Billing: demo Razorpay test keys (not real; the throw-away database is deleted afterwards) and a manual credit
   await j("PUT", "/api/platform-integrations/razorpay", { keyId: "rzp_test_GuideDemo01", keySecret: "guide-demo-not-a-real-secret", webhookSecret: "guide-demo-webhook" }, sa);
@@ -318,6 +319,29 @@ function seedBulkJob(ownerId) {
       JSON.stringify(emails.map(([value, source]) => ({ value, source }))), JSON.stringify(phones.map(([value, source]) => ({ value, source }))), note, now,
     );
   });
+  db.close();
+}
+
+/** Demo LinkedIn Posts (made-up people). */
+function seedLinkedInPosts(ownerId) {
+  const db = new DatabaseSync(DB_FILE);
+  const now = new Date().toISOString().replace("Z", "+00:00");
+  const ago = (h) => new Date(Date.now() - h * 3600_000).toISOString().replace("Z", "+00:00");
+  const insert = db.prepare(`INSERT INTO "LinkedInPost" ("id","ownerId","url","source","author","title","text","commentsText","hashtags","phones","emails","matched","publishedAt","status","note","aiComment","aiDm","aiAt","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  insert.run(
+    "demo-post-1", ownerId, "https://www.linkedin.com/posts/demo-clinic_website-activity-1", "feed", "Neha Kapoor", "", "Looking for an IT company to build a booking website for our clinic in Noida. Budget is flexible, please share your work.",
+    "Rahul Sen: we build clinic websites, call 98765 43210\nAsha Verma: interested, mail me asha@brightpath.example.in\nVikram: great post",
+    JSON.stringify(["#noida", "#healthcare"]), JSON.stringify([{ value: "+919876543210", line: "Rahul Sen: we build clinic websites, call 98765 43210" }]), JSON.stringify([{ value: "asha@brightpath.example.in", line: "Asha Verma: interested, mail me asha@brightpath.example.in" }]),
+    JSON.stringify(["website"]), ago(5), "new", null,
+    "Hi Neha, a booking website for a clinic is exactly what we do. Happy to share two similar clinic sites we built in Noida.", "Hi Neha, saw your post about the clinic website. We have built booking sites for clinics in Noida: can I send two examples and a rough cost?", now, now, now);
+  insert.run(
+    "demo-post-2", ownerId, "https://www.linkedin.com/posts/demo-retail_app-activity-2", "feed", "Amit Rao", "", "We need a mobile app for our retail shop, anyone who can recommend a developer? #retail #mobileapp",
+    "", JSON.stringify(["#retail", "#mobileapp"]), "[]", "[]", JSON.stringify(["mobile app"]), ago(22), "saved", "Ask for the budget first", null, null, null, now, now);
+  insert.run(
+    "demo-post-3", ownerId, "https://www.linkedin.com/posts/demo-agency_web-activity-3", "manual", "Sonal Jain", "", "Our company needs a new website with online payments. Any agency recommendations in Delhi NCR?",
+    "", JSON.stringify([]), "[]", "[]", "[]", ago(48), "contacted", "Called on Monday", null, null, null, now, now);
+  db.prepare(`INSERT INTO "LinkedInPostFeed" ("id","ownerId","name","rssUrl","include","exclude","enabled","lastFetchAt","lastNote","totalAdded","createdAt") VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+    "demo-feed", ownerId, "Website development", "https://www.google.com/alerts/feeds/10000000000000000000/20000000000000000000", JSON.stringify(["website", "app"]), JSON.stringify(["hiring"]), 1, now, "12 in the feed, 2 new, 3 left out by your words", 14, now);
   db.close();
 }
 
@@ -513,6 +537,7 @@ async function shoot(page) {
     await page.click('input[aria-label="Select Vikas"]');
     await page.evaluate(() => document.querySelector("table")?.closest(".card")?.scrollIntoView({ block: "start" }));
   });
+  await shot("38-linkedin-posts", "/admin/linkedin-posts", () => pause(1200));
   await shot("37-apollo-auto", "/admin/email-finder?tab=apollo", async () => {
     await pause(800);
     await page.evaluate(() => [...document.querySelectorAll("h2")].find((h) => h.textContent === "Daily auto-fetch")?.closest(".card")?.scrollIntoView({ block: "start" }));

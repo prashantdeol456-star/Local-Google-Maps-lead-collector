@@ -221,6 +221,28 @@ export const GUIDE: GuideSection[] = [
     notes: ["Keep a human pace (the helper shows a daily limit); LinkedIn may restrict accounts that open too many profiles."],
   },
   {
+    id: "linkedin-posts",
+    title: "LinkedIn Posts: find posts to answer",
+    audience: "all",
+    pages: ["/linkedin-posts"],
+    image: img("38-linkedin-posts", "LinkedIn Posts: a post asking for a developer, with the AI draft and a number written in a comment"),
+    intro:
+      "Finds LinkedIn posts where people ask for what you offer (for example “looking for a website developer”), keeps them in one list with filters, and lets the AI draft a comment and a message. You read the draft and post it yourself. Nothing here logs in to LinkedIn, reads its pages or writes on it, so your LinkedIn account is not at risk.",
+    steps: [
+      "Find posts tab → “1. Build the search”: say what they ask for (e.g. website development), a place, hashtags, words to leave out, and which phrases the post says (looking for, need, requirement…). The search for Google is built for you. “Search on Google (this week)” shows the posts now; “Look on LinkedIn myself” opens LinkedIn's own search for you to read.",
+      "“2. Get new posts by themselves”: open google.com/alerts, paste the search, Show options → Deliver to: RSS feed → Create Alert. Press the orange RSS icon, copy the address and paste it as a feed. You can keep only posts with some words and drop posts with others. The website reads each feed once an hour and adds new posts to the list (up to 5 feeds).",
+      "Add a post tab: paste a post's link (··· → Copy link to post) and, if you like, its text and the comments you copied from the page. Many links can be added at once.",
+      "Posts tab: filter by words, hashtag, status (New, Saved, Replied, Contacted, Skipped), source and “With a number”. Open the post on LinkedIn with one click.",
+      "“AI draft (comment + message)” writes a short public comment and a private message from your business information (AI Inbox → Setup needs a Claude or Gemini key and your business details). Copy them, change what you like and post them on LinkedIn yourself. Each press uses two short AI answers from your own key.",
+      "Phone numbers and emails that people wrote in the comments you pasted are picked out and shown with their line. WhatsApp opens a chat with your message ready, Call opens your phone app: one person at a time. Mark the post Replied or Contacted and add a note.",
+    ],
+    notes: [
+      "Posts reach the list only through Google Alerts or by you. Google shows some posts, not all, and may be late.",
+      "Numbers shown are only what people wrote publicly in the text you pasted. Message each person once, about their post, and stop when they say so; do not use them for bulk campaigns. Respect DND and the rules for WhatsApp.",
+      "The feeds are read only while the website is awake: on a free hosting plan it sleeps when idle.",
+    ],
+  },
+  {
     id: "linkedin-profile-link",
     title: "LinkedIn: details by profile link",
     audience: "all",
@@ -647,6 +669,7 @@ export const GUIDE: GuideSection[] = [
         ["Lusha: work email by profile link", "Done", "Uses each customer's own Lusha key; read Lusha's terms first."],
         ["Up to 5 keys per provider (several paid accounts), switching to the next key when credits end", "Done", "Not for Hunter (one account per person). Add only accounts of your own and keep to each provider's terms."],
         ["Apollo: save people to your Apollo account, and a daily auto-fetch of saved searches (official API)", "Done", "Free hosting sleeps when idle: a paid web service plan is needed for fetching round the clock."],
+        ["LinkedIn Posts: Google Alert feeds, filters, AI comment/message drafts, numbers from pasted comments (no LinkedIn automation)", "Done", "Needs an AI key in AI Inbox → Setup for the drafts."],
         ["ContactOut", "Waiting", "A live ContactOut API key (Team plan): the sample key returns made-up people only."],
         ["B2B phase 3: Snov.io as the second email finder when Hunter cannot answer", "Done", "Each customer adds Snov.io API credentials (free plans must ask Snov for API access)."],
         ["Grotal collection (Maps extension v0.4.0, Grotal Leads page)", "Done", "Customers re-download the Maps extension."],

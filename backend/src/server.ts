@@ -28,6 +28,7 @@ app.inboxWorker.start();
 app.engagementWorker.start();
 app.enrichWorker.start();
 app.apolloAutoWorker.start();
+app.postFeedWorker.start();
 app.webhookWorker.start();
 app.maintenance.start();
 app.justdialWorker.start();

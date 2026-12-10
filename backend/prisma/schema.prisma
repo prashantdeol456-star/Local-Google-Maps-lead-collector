@@ -1649,6 +1649,59 @@ model ApolloAutoFetch {
   @@index([ownerId])
 }
 
+/// A LinkedIn post worth answering (from a Google Alerts feed, or added by hand).
+model LinkedInPost {
+  id           String    @id @default(cuid())
+  ownerId      String?
+  /// Clean post address (linkedin.com/posts/… or /feed/update/…)
+  url          String
+  /// feed | manual
+  source       String
+  feedId       String?
+  author       String?
+  title        String    @default("")
+  /// The post text (a snippet from the feed, or what the user pasted)
+  text         String    @default("")
+  /// What the user pasted from the comments
+  commentsText String    @default("")
+  /// JSON arrays: hashtags; [{value, line}] phone numbers and emails found in the pasted text
+  hashtags     String    @default("[]")
+  phones       String    @default("[]")
+  emails       String    @default("[]")
+  /// JSON array: the feed's words found in it
+  matched      String    @default("[]")
+  publishedAt  DateTime?
+  /// new | saved | replied | contacted | skipped
+  status       String    @default("new")
+  note         String?
+  aiComment    String?
+  aiDm         String?
+  aiAt         DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([ownerId, url])
+  @@index([ownerId, status])
+}
+
+/// A Google Alerts RSS feed whose posts are added to LinkedInPost every hour.
+model LinkedInPostFeed {
+  id          String    @id @default(cuid())
+  ownerId     String?
+  name        String
+  rssUrl      String
+  /// JSON arrays of words: a post needs one of include (when given) and none of exclude
+  include     String    @default("[]")
+  exclude     String    @default("[]")
+  enabled     Boolean   @default(true)
+  lastFetchAt DateTime?
+  lastNote    String?
+  totalAdded  Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([ownerId])
+}
+
 /// The owner's own Snov.io API credentials: the second email finder, used when Hunter cannot answer.
 model SnovAccount {
   /// The owner's user id ("default" outside a user's scope)

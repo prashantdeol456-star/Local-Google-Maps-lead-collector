@@ -24,6 +24,7 @@ export const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: "/grotal", label: "Grotal Leads", icon: "G" },
       { to: "/sulekha", label: "Sulekha Leads", icon: "S" },
       { to: "/linkedin", label: "LinkedIn Leads", icon: "in" },
+      { to: "/linkedin-posts", label: "LinkedIn Posts", icon: "✎" },
       { to: "/collections", label: "Collections", icon: "⌖" },
       { to: "/contacts", label: "Contacts (Sheets)", icon: "▤" },
       { to: "/social-leads", label: "Social Leads", icon: "◎" },

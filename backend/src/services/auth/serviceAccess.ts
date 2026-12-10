@@ -36,6 +36,7 @@ export function parseServices(json: string | null | undefined): ServiceId[] {
 const ROUTE_SERVICES: [RegExp, ServiceId][] = [
   [/^\/api\/(leads|jobs|export|justdial)(\/|$)/, "google_maps"],
   [/^\/api\/linkedin\//, "linkedin"],
+  [/^\/api\/linkedin-post(s|-feeds)(\/|$)/, "linkedin"],
   [/^\/api\/(contacts|enrich)(\/|$)/, "contacts"],
   [/^\/api\/email\//, "email"],
   [/^\/api\/whatsapp\//, "whatsapp"],

@@ -83,6 +83,9 @@ import { SnovClient } from "./services/enrich/snov.js";
 import { SnovService } from "./services/enrich/snovService.js";
 import { ApolloService } from "./services/enrich/apolloService.js";
 import { BulkEnrichService } from "./services/enrich/bulkEnrich.js";
+import { linkedinPostRoutes } from "./api/routes/linkedinPosts.js";
+import { PostFeedWorker } from "./jobs/postFeedWorker.js";
+import { PostRadarService } from "./services/linkedin/postRadar.js";
 import { ApolloAutoWorker } from "./jobs/apolloAutoWorker.js";
 import { ApolloAutoService } from "./services/enrich/apolloAuto.js";
 import { EnrichWorker } from "./jobs/enrichWorker.js";
@@ -138,6 +141,8 @@ export interface AppDeps {
   skrappFetch?: typeof fetch;
   getprospectFetch?: typeof fetch;
   lushaFetch?: typeof fetch;
+  /** Tests: fake Google Alerts feeds */
+  postFeedFetch?: typeof fetch;
   /** Tests: fake websites for Email finder → Bulk */
   siteFetch?: (url: string) => Promise<{ url: string; html: string } | null>;
   /** Fake AI writer / network for the AI Inbox (tests). */
@@ -147,7 +152,7 @@ export interface AppDeps {
   razorpayFetch?: typeof fetch;
 }
 
-export async function buildApp({ config, db: rawDb, logger = true, emailProvider, whatsappProvider, aiNavigator, socialFetch, replyWriter, inboxFetch, razorpayFetch, hunterFetch, apolloFetch, snovFetch, signalhireFetch, prospeoFetch, skrappFetch, getprospectFetch, lushaFetch, siteFetch }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db: rawDb, logger = true, emailProvider, whatsappProvider, aiNavigator, socialFetch, replyWriter, inboxFetch, razorpayFetch, hunterFetch, apolloFetch, snovFetch, signalhireFetch, prospeoFetch, skrappFetch, getprospectFetch, lushaFetch, postFeedFetch, siteFetch }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger
       ? {
@@ -362,9 +367,22 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   });
   const apolloAuto = new ApolloAutoService(db, apollo, { timeZone: config.timeZone });
   const apolloAutoWorker = new ApolloAutoWorker(apolloAuto, { log: (msg) => app.log.warn(msg) });
+  const postRadar = new PostRadarService(
+    db,
+    {
+      writer: () => inboxRuntime.writer(),
+      business: async () => {
+        const s = await repos.inbox.getSettings();
+        return { profile: s.businessProfile, faqs: s.faqs, style: s.style, neverSay: s.neverSay };
+      },
+    },
+    { timeZone: config.timeZone, fetch: postFeedFetch },
+  );
+  const postFeedWorker = new PostFeedWorker(postRadar, { log: (msg) => app.log.warn(msg) });
   const signalhire = new SignalHireService(db, new SignalHireClient(signalhireFetch ?? fetch), new SecretBox(config.sessionSecret, "signalhire-keys"));
   const prospeo = new ProspeoService(db, new ProspeoClient(prospeoFetch ?? fetch), new SecretBox(config.sessionSecret, "prospeo-keys"), prospeoFetch ? { spacingMs: 1 } : {});
   await app.register(linkedinRoutes, { linkedin, profiles: new ProfileLookupService(apollo, signalhire, { prospeo, getprospect, lusha }, linkedin), timeZone: config.timeZone });
+  await app.register(linkedinPostRoutes, { posts: postRadar });
   await app.register(enrichRoutes, { enrich, bulk: bulkEnrich, auto: apolloAuto, apollo, snov, signalhire, providers: { prospeo, skrapp, getprospect, lusha } });
   await app.register(messageRoutes, { unified: new UnifiedInboxService({ whatsapp: waChats, inbox }), contacts: new ChatContactsService(db) });
   await app.register(engagementWebhookRoutes, { engagement });
@@ -385,6 +403,8 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
   app.decorate("engagement", engagement);
   app.decorate("enrichWorker", enrichWorker);
   app.decorate("bulkEnrich", bulkEnrich);
+  app.decorate("postFeedWorker", postFeedWorker);
+  app.decorate("postRadar", postRadar);
   app.decorate("apolloAutoWorker", apolloAutoWorker);
   app.decorate("apolloAuto", apolloAuto);
   app.decorate("webhookWorker", webhookWorker);
@@ -394,7 +414,7 @@ export async function buildApp({ config, db: rawDb, logger = true, emailProvider
     integrations.stop();
     maintenance.stop();
     justdialWorker.stop();
-    await Promise.all([emailWorker.stop(), whatsappWorker.stop(), webhookWorker.stop(), inboxWorker.stop(), engagementWorker.stop(), enrichWorker.stop(), apolloAutoWorker.stop()]);
+    await Promise.all([emailWorker.stop(), whatsappWorker.stop(), webhookWorker.stop(), inboxWorker.stop(), engagementWorker.stop(), enrichWorker.stop(), apolloAutoWorker.stop(), postFeedWorker.stop()]);
   });
   return app;
 }
@@ -411,6 +431,8 @@ declare module "fastify" {
     enrichWorker: EnrichWorker;
     apolloAutoWorker: ApolloAutoWorker;
     apolloAuto: ApolloAutoService;
+    postFeedWorker: PostFeedWorker;
+    postRadar: PostRadarService;
     bulkEnrich: BulkEnrichService;
     justdialWorker: JustdialWorker;
     webhookWorker: WebhookWorker;
